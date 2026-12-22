@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -41,8 +40,6 @@ const (
 
 var (
 	sessionVaultFilters = []mygo.FileFilter{{Name: "MyDouyin 加密登录会话", Extensions: []string{"mydouyin-sessions", "json"}}}
-	sessionVaultMu      sync.Mutex
-	sessionVaultStates  = map[*app]*sessionVaultUIState{}
 )
 
 type sessionVaultEnvelope struct {
@@ -86,12 +83,7 @@ type sessionVaultUIState struct {
 }
 
 func (a *app) sessionVaultState() *sessionVaultUIState {
-	sessionVaultMu.Lock()
-	defer sessionVaultMu.Unlock()
-	if sessionVaultStates[a] == nil {
-		sessionVaultStates[a] = &sessionVaultUIState{}
-	}
-	return sessionVaultStates[a]
+	return &a.sessionVault
 }
 
 func (st *sessionVaultUIState) wipe() { *st = sessionVaultUIState{} }

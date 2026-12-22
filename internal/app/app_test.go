@@ -53,6 +53,26 @@ func newTesterSized(a *app, width, height int) *ui.Tester {
 	}, width, height)
 }
 
+// An app no longer used is freed. A package-level map keyed by *app keeps each
+// one for good, and with some 2000 tests' windows the run outgrew CI's 16 GB:
+// what belongs to an app goes in its fields.
+func TestUnusedAppIsFreed(t *testing.T) {
+	const n = 5
+	var freed atomic.Int32
+	for range n {
+		a := withRoots(&app{pages: []*page{stub("推荐", 2)}})
+		runtime.AddCleanup(a, func(int) { freed.Add(1) }, 0)
+		newTester(a).Frame()
+	}
+	for deadline := time.Now().Add(5 * time.Second); freed.Load() < n-1 && time.Now().Before(deadline); { // the last may still be on the stack
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := freed.Load(); got < n-1 {
+		t.Fatalf("%d of %d apps freed: something global still holds the rest", got, n)
+	}
+}
+
 func newPipTester(a *app, width, height int) *ui.Tester {
 	return ui.NewTester(func(c *ui.Context) {
 		testViewMu.Lock()

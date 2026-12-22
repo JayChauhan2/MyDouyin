@@ -35,10 +35,13 @@ type nowPlayingHost interface {
 	OnCommand(func(mygo.MediaCommand, time.Duration)) (off func())
 }
 
+// nowPlayingSystem is the host of an app given none: tests keep off the system's.
+var nowPlayingSystem nowPlayingHost = mygo.NowPlaying
+
 // nowPlayingShown is what the system was last told, to tell it again only
 // what changed: the track's metadata, the state, or a position that jumped.
 type nowPlayingShown struct {
-	host  nowPlayingHost // nil uses mygo.NowPlaying
+	host  nowPlayingHost // nil uses nowPlayingSystem
 	off   func()         // the command handler, while the system shows a session
 	meta  nowPlayingMeta
 	state mygo.PlaybackState
@@ -61,7 +64,7 @@ func (n *nowPlayingShown) hostOrDefault() nowPlayingHost {
 	if n.host != nil {
 		return n.host
 	}
-	return mygo.NowPlaying
+	return nowPlayingSystem
 }
 
 // syncNowPlaying tells the system what mediaSession finds, if it changed.

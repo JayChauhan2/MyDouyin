@@ -357,6 +357,16 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
+      # Robolectric fetches about 1 GB of Android jars from Maven while the
+      # tests run; one dropped connection there failed 770 tests at once.
+      - name: Cache Robolectric's Android jars
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('tv/android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
+
       - name: Ensure Android SDK platform and licenses
         if: steps.filter.outputs.run == 'true'
         run: |

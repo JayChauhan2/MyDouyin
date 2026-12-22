@@ -70,11 +70,7 @@ type dyMixStore struct {
 	cloudCollected map[string]bool
 }
 
-var dyMixStores struct {
-	mu sync.Mutex
-	m  map[*app]*dyMixStore
-}
-
+// dyMixStore is the app's 合集 progress, read from disk the first time.
 func (a *app) dyMixStore() *dyMixStore {
 	if a == nil {
 		return nil
@@ -83,21 +79,12 @@ func (a *app) dyMixStore() *dyMixStore {
 	if a.settingsFile != "" {
 		wantPath = filepath.Join(filepath.Dir(a.settingsFile), dyMixProgressFilename)
 	}
-	dyMixStores.mu.Lock()
-	if dyMixStores.m == nil {
-		dyMixStores.m = make(map[*app]*dyMixStore)
-	}
-	s := dyMixStores.m[a]
-	if s == nil {
-		s = &dyMixStore{
-			mixes:          make(map[string]*dyMixEntry),
-			cloudCollected: make(map[string]bool),
-		}
-		dyMixStores.m[a] = s
-	}
-	dyMixStores.mu.Unlock()
-
+	s := &a.dyMixes
 	s.mu.Lock()
+	if s.mixes == nil {
+		s.mixes = make(map[string]*dyMixEntry)
+		s.cloudCollected = make(map[string]bool)
+	}
 	if !s.loaded || s.path != wantPath {
 		s.path = wantPath
 		s.loaded = true

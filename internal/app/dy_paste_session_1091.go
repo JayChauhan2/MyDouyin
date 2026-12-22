@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,9 +18,6 @@ import (
 // Validates via dy.Client.CheckLogin before persisting and never logs raw cookie values.
 
 var (
-	dyPasteMu     sync.Mutex
-	dyPasteStates = map[*app]*dyPasteSessionState{}
-
 	dyPasteCheckLoginFn      = func(c *dy.Client, cs []dy.Cookie) (bool, error) { return c.CheckLogin(cs) }
 	dyPasteReadClipboardFn   = func() string { return mygo.Clipboard.ReadText() }
 	dyPasteWriteWebCookiesFn = func(a *app, session string, cs []mygo.Cookie) error {
@@ -40,21 +36,9 @@ type dyPasteSessionState struct {
 
 func (st *dyPasteSessionState) wipe() { *st = dyPasteSessionState{} }
 
-func (a *app) dyPasteState() *dyPasteSessionState {
-	dyPasteMu.Lock()
-	defer dyPasteMu.Unlock()
-	if dyPasteStates[a] == nil {
-		dyPasteStates[a] = &dyPasteSessionState{}
-	}
-	return dyPasteStates[a]
-}
+func (a *app) dyPasteState() *dyPasteSessionState { return &a.dyPaste }
 
-func (a *app) dyPasteInLoginActive() bool {
-	dyPasteMu.Lock()
-	st := dyPasteStates[a]
-	dyPasteMu.Unlock()
-	return st != nil && st.inLogin
-}
+func (a *app) dyPasteInLoginActive() bool { return a.dyPaste.inLogin }
 
 func (a *app) clearDyPasteInLogin() {
 	if a.dyPasteInLoginActive() {

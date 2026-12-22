@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -17,8 +16,6 @@ const (
 )
 
 var (
-	webview2Mu            sync.Mutex
-	webview2States        = map[*app]*webview2RuntimeUIState{}
 	webview2OpenURLFn     = mygo.Shell.OpenExternal
 	webview2CopyTextFn    = copyText
 	webview2OpenSessionFn = func(a *app) { a.openSessionVaultImportPicker() }
@@ -34,23 +31,10 @@ type webview2RuntimeUIState struct {
 	bgSuppressed int
 }
 
-func (a *app) webview2State() *webview2RuntimeUIState {
-	webview2Mu.Lock()
-	defer webview2Mu.Unlock()
-	if webview2States[a] == nil {
-		webview2States[a] = &webview2RuntimeUIState{}
-	}
-	return webview2States[a]
-}
+func (a *app) webview2State() *webview2RuntimeUIState { return &a.webview2 }
 
 func (a *app) webview2ModalOpen() bool {
-	if a == nil {
-		return false
-	}
-	webview2Mu.Lock()
-	st := webview2States[a]
-	webview2Mu.Unlock()
-	return st != nil && st.open
+	return a != nil && a.webview2.open
 }
 
 func (st *webview2RuntimeUIState) close() {

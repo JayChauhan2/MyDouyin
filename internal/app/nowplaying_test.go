@@ -275,3 +275,11 @@ func TestNowPlayingSystemMediaControlsCanBeDisabledAndRestored(t *testing.T) {
 		t.Fatalf("restoring media controls: handlers=%d sets=%d last=%+v", len(host.handlers), len(host.sets), host.last(t))
 	}
 }
+
+// noCommands is the system's media controls less their commands: a handler
+// registered there would stay for good, and keep every test's app in memory.
+type noCommands struct{ *mygo.NowPlayingModule }
+
+func (noCommands) OnCommand(func(mygo.MediaCommand, time.Duration)) (off func()) { return func() {} }
+
+func init() { nowPlayingSystem = noCommands{mygo.NowPlaying} }

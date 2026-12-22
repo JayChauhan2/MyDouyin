@@ -1051,13 +1051,17 @@ type app struct {
 	login     login
 
 	// The Douyin accounts kept and the one in use (dy_accounts.go).
-	accounts dy.Accounts
-	acctBack *string // the account to go back to if the login shown to add or switch closes without one
-	acctBusy bool    // the client's login is being read or changed
-	acctGen  int     // counts the accounts used: what one before asked for lands nowhere
+	accounts     dy.Accounts
+	acctBack     *string                // the account to go back to if the login shown to add or switch closes without one
+	acctBusy     bool                   // the client's login is being read or changed
+	acctGen      int                    // counts the accounts used: what one before asked for lands nowhere
+	sessionVault sessionVaultUIState    // 加密会话导入导出 (session_vault.go)
+	webview2     webview2RuntimeUIState // the missing WebView2 Runtime dialog (webview2_runtime.go)
+	dyPaste      dyPasteSessionState    // 粘贴 Cookie 登录 (dy_paste_session_1091.go)
 
 	feedSeen   map[string][]string        // per account session, the IDs 推荐 showed (feed_seen.go); nil until read
 	noticeSeen map[string]noticeSeenEntry // per account sec_uid, last viewed notice watermark (notice_seen.go); nil until read
+	dyMixes    dyMixStore                 // 合集 progress (dy_mix_1189.go); by dyMixStore()
 
 	diskWriters map[string]*atomicfile.Writer // by file, the writers of saveInBackground (disk_writers.go)
 }

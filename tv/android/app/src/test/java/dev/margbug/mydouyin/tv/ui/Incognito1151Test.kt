@@ -81,7 +81,7 @@ class Incognito1151Test {
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -99,7 +99,7 @@ class Incognito1151Test {
         return vm
     }
 
-    private fun awaitHistory(vm: AppViewModel, size: Int) = composeRule.waitUntil(3_000) {
+    private fun awaitHistory(vm: AppViewModel, size: Int) = composeRule.waitUntil(60_000) {
         ShadowLooper.idleMainLooper()
         vm.history.valueOrNull?.size == size
     }

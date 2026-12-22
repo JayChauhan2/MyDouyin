@@ -72,7 +72,7 @@ class ThemeModeTest {
             app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         }
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()

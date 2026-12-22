@@ -69,7 +69,7 @@ class TvPortraitDanmakuWidth1017Test {
                 (vm.remote as? RemoteState.ShortFeed)?.let { ShortFeedScreen(vm, it) }
             }
         }
-        compose.waitUntil(5_000) {
+        compose.waitUntil(60_000) {
             compose.mainClock.advanceTimeByFrame()
             ShadowLooper.idleMainLooper()
             compose.onAllNodes(hasTestTag(DANMAKU_LAYER_TAG)).fetchSemanticsNodes().isNotEmpty()

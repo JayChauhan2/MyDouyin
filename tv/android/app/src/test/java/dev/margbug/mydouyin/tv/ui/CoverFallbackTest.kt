@@ -63,7 +63,7 @@ class CoverFallbackTest {
         val loader = CoverImages.loader(context, client)
         try {
             assertEquals("covers-v2", loader.diskCache?.directory?.name)
-            compose.waitUntil(5_000) { !old.exists() }
+            compose.waitUntil(60_000) { !old.exists() }
         } finally {
             loader.shutdown()
         }
@@ -92,7 +92,7 @@ class CoverFallbackTest {
                         Cover(url, Modifier.size(48.dp).testTag("cover"))
                     }
                 }
-                compose.waitUntil(5_000) {
+                compose.waitUntil(60_000) {
                     ShadowLooper.idleMainLooper()
                     server.requestCount >= 2
                 }
@@ -105,7 +105,7 @@ class CoverFallbackTest {
                 val node = compose.onNodeWithTag("cover")
                 assertEquals(placeholder, node.renderedPixel(10, 10))
                 server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(jpeg))
-                compose.waitUntil(5_000) {
+                compose.waitUntil(60_000) {
                     ShadowLooper.idleMainLooper()
                     val pixel = node.renderedPixel(10, 10)
                     pixel.green > 0.95f && pixel.red < 0.05f && pixel.blue < 0.05f

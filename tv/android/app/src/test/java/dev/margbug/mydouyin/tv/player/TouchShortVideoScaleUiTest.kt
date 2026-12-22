@@ -119,7 +119,7 @@ class TouchShortVideoScaleUiTest {
             sleepScope = sleepScope,
             sleepClockMs = { sleepScope.testScheduler.currentTime },
         )
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -334,7 +334,7 @@ class TouchShortVideoScaleUiTest {
                 composeRule.onNodeWithText("画面缩放").assertExists()
 
                 composeRule.onNodeWithText(targetMode.label).performClick()
-                composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.waitUntil(timeoutMillis = 60_000) {
                     ShadowLooper.idleMainLooper()
                     savedSettings.size > beforeSaves
                 }
@@ -402,7 +402,7 @@ class TouchShortVideoScaleUiTest {
             composeRule.onNodeWithText("短视频画面缩放").performClick()
             // Touch settings pick from an option sheet.
             composeRule.onNodeWithText(expected.label).performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.waitUntil(timeoutMillis = 60_000) {
                 ShadowLooper.idleMainLooper()
                 savedSettings.size > beforeSaves
             }

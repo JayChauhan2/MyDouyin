@@ -131,7 +131,7 @@ class RadioStage1011Test {
         val app = RuntimeEnvironment.getApplication()
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         vm = AppViewModel(app, sleepScope = TestScope())
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()

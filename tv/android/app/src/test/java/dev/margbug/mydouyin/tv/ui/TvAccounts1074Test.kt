@@ -203,7 +203,7 @@ class TvAccounts1074Test {
         core.await { vm.login?.mode == Mode.BILI }
 
         // The QR login confirms after its first poll; the accounts come back with 小红 added and in use.
-        compose.waitUntil(10_000) {
+        compose.waitUntil(60_000) {
             ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
             vm.login == null && accountsShown(Mode.BILI) && vm.savedAccounts.size == 3
         }

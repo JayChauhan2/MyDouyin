@@ -101,7 +101,7 @@ class SourcesPaneUaTest {
             app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         }
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        val initDeadline = System.currentTimeMillis() + 5_000
+        val initDeadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < initDeadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -112,7 +112,7 @@ class SourcesPaneUaTest {
             set(vm, CoreClient(endpoint))
         }
         vm.refreshSources()
-        val loadDeadline = System.currentTimeMillis() + 5_000
+        val loadDeadline = System.currentTimeMillis() + 60_000
         while (vm.sources !is Load.Ready && System.currentTimeMillis() < loadDeadline) {
             ShadowLooper.idleMainLooper()
             Thread.sleep(20)
@@ -134,7 +134,7 @@ class SourcesPaneUaTest {
         val vm = showSources()
         val label = "允许电视本机解析 T3 源（实验）"
         composeRule.onNodeWithText(label).performScrollTo().performClick()
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.sources.valueOrNull?.localType3 == listOf("DEX")
         }
@@ -144,7 +144,7 @@ class SourcesPaneUaTest {
             .performScrollToNode(hasText("本机已跳过 · JVM"))
         composeRule.onNodeWithText("本机已跳过 · JVM").assertIsDisplayed()
         composeRule.onNodeWithText(label).performScrollTo().performClick()
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             savedSettings.size == 2 && vm.sources.valueOrNull?.localType3?.isEmpty() == true
         }
@@ -159,7 +159,7 @@ class SourcesPaneUaTest {
         composeRule.onNodeWithText(LOCAL_T3_OFFER, substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("连接桌面伴侣").assertIsDisplayed()
         composeRule.onNodeWithText("本机解析 T3").performClick()
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             retried == 1
         }
@@ -196,7 +196,7 @@ class SourcesPaneUaTest {
         assertTrue("the button is squeezed to ${button.height}", button.height >= 24.dp)
         assertTrue("the pane's button ends at ${button.bottom}, under what follows at ${below.top}", button.bottom <= below.top)
         composeRule.onNodeWithText("本机解析 T3").assertIsDisplayed().performClick()
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             retried == 1
         }
@@ -216,7 +216,7 @@ class SourcesPaneUaTest {
         composeRule.onNodeWithText("例如：AptvPlayer/1.4.10（留空使用默认）").performTextInput("AptvPlayer/1.4.10")
         composeRule.onNodeWithText("添加直播源").performClick()
 
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (postedSources.isEmpty() && System.currentTimeMillis() < deadline) {
             ShadowLooper.idleMainLooper()
             Thread.sleep(20)
@@ -231,7 +231,7 @@ class SourcesPaneUaTest {
         composeRule.onNodeWithText("关（默认直连）").assertIsDisplayed()
         composeRule.onNodeWithText("MyTV 使用代理").performClick()
 
-        val settingsDeadline = System.currentTimeMillis() + 5_000
+        val settingsDeadline = System.currentTimeMillis() + 60_000
         while (savedSettings.isEmpty() && System.currentTimeMillis() < settingsDeadline) {
             ShadowLooper.idleMainLooper()
             Thread.sleep(20)

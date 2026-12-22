@@ -65,7 +65,7 @@ class RefreshOnEnter1154Test {
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -83,7 +83,7 @@ class RefreshOnEnter1154Test {
     }
 
     private fun await(what: String, cond: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!cond()) {
             check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)

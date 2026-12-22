@@ -146,7 +146,7 @@ class PhoneAudioSessionTest {
     }
 
     private fun poll(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!condition()) {
             check(System.currentTimeMillis() < deadline) { "timed out; resolved=$resolved paths=${core.paths()}" }
             ShadowLooper.idleMainLooper()

@@ -75,7 +75,7 @@ class CoverDownloadTest {
 
     private fun MockWebServer.viewModel(): AppViewModel {
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        compose.waitUntil(5000) {
+        compose.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.core != CoreUi.Starting
         }
@@ -106,7 +106,7 @@ class CoverDownloadTest {
             compose.onNode(hasText(card.badge) and hasClickAction()).performTouchInput { longClick() }
             compose.runMain { assertTrue(vm.remote is RemoteState.Modal) }
             compose.onNode(hasText("下载封面", substring = true) and hasClickAction()).performClick()
-            compose.waitUntil(5000) {
+            compose.waitUntil(60_000) {
                 ShadowLooper.idleMainLooper()
                 vm.toast?.message?.startsWith("已保存封面：") == true
             }
@@ -146,7 +146,7 @@ class CoverDownloadTest {
                 vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
             }
             compose.onNode(hasText("下载封面", substring = true) and hasClickAction()).performClick()
-            compose.waitUntil(5000) {
+            compose.waitUntil(60_000) {
                 ShadowLooper.idleMainLooper()
                 vm.toast?.message?.startsWith("已保存封面：Pictures/MyDouyin/") == true
             }
@@ -221,7 +221,7 @@ class CoverDownloadTest {
             resolver.setNextDatabaseIdForInserts(0)
             listOf(1L, 2L).forEach { resolver.registerOutputStream(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, it), ByteArrayOutputStream()) }
             compose.runMain { vm.downloadImages(listOf("one", "two", "three").map { "$path&n=$it" }) }
-            compose.waitUntil(5000) {
+            compose.waitUntil(60_000) {
                 ShadowLooper.idleMainLooper()
                 vm.toast?.message?.contains("张失败") == true
             }

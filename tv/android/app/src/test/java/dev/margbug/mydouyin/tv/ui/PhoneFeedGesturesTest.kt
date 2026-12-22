@@ -127,7 +127,7 @@ class PhoneFeedGesturesTest {
         awaitCondition { !vm.browseRefreshing }
         assertEquals(2, feedCalls.getValue("recommend").get())
         compose.onNodeWithText("recommend 第2次 0").assertExists()
-        compose.waitUntil(3_000) { ShadowLooper.idleMainLooper(); runCatching { compose.onNodeWithContentDescription("正在刷新").assertDoesNotExist() }.isSuccess }
+        compose.waitUntil(60_000) { ShadowLooper.idleMainLooper(); runCatching { compose.onNodeWithContentDescription("正在刷新").assertDoesNotExist() }.isSuccess }
     }
 
     /** A 200dp sideways swipe starting on [text]'s card, past the 72dp trigger whatever the text's width. */

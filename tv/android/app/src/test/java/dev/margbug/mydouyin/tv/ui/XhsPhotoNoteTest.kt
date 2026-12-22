@@ -103,7 +103,7 @@ class XhsPhotoNoteTest {
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -150,12 +150,12 @@ class XhsPhotoNoteTest {
             }
         }
         composeRule.runMain { vm.reloadModes() }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             "comments" in vm.modeInfo(xhs).capabilities
         }
         composeRule.runMain { vm.openCard(note("gallery")) }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.dynamicPost?.body != null
         }
@@ -170,7 +170,7 @@ class XhsPhotoNoteTest {
         assertFalse("图文笔记不应请求视频流", paths.any { it.startsWith("/api/v1/play") })
 
         composeRule.onNodeWithText("评论 7").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             "/api/v1/modes/xhs/comments" in paths
         }

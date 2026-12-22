@@ -158,7 +158,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         }
     }
 
-    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(5_000) {
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(60_000) {
         ShadowLooper.idleMainLooper()
         condition()
     }

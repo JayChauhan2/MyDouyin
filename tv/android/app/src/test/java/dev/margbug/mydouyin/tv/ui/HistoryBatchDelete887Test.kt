@@ -102,7 +102,7 @@ class HistoryBatchDelete887Test {
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -138,7 +138,7 @@ class HistoryBatchDelete887Test {
             vm.showPage(Page.HISTORY)
             vm.intent(UiIntent.EnterContent)
         }
-        composeRule.waitUntil(3_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.history.valueOrNull?.size == 3
         }
@@ -173,7 +173,7 @@ class HistoryBatchDelete887Test {
         pumpFrames()
         assertTrue(deleted.isEmpty())
         composeRule.onNode(hasText("确认删除 2 条") and hasClickAction()).performClick()
-        composeRule.waitUntil(3_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.history.valueOrNull?.size == 1
         }

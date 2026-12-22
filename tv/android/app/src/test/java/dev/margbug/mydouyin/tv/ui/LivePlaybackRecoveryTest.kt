@@ -112,7 +112,7 @@ class LivePlaybackRecoveryTest {
             sleepScope = sleepScope,
             sleepClockMs = { sleepScope.testScheduler.currentTime },
         )
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -129,7 +129,7 @@ class LivePlaybackRecoveryTest {
         return vm
     }
 
-    private fun waitUntil(timeoutMs: Long = 5_000, predicate: () -> Boolean) {
+    private fun waitUntil(timeoutMs: Long = 60_000, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!predicate() && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)

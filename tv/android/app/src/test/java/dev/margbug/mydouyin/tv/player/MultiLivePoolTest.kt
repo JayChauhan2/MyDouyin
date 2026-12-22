@@ -64,7 +64,7 @@ class MultiLivePoolTest {
     }
 
     private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!condition()) {
             check(System.currentTimeMillis() < deadline) { "timed out" }
             ShadowLooper.idleMainLooper()

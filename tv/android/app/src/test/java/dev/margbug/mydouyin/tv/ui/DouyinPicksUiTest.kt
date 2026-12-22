@@ -162,7 +162,7 @@ class DouyinPicksUiTest {
             sleepScope = sleepScope,
             sleepClockMs = { sleepScope.testScheduler.currentTime },
         )
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -193,13 +193,13 @@ class DouyinPicksUiTest {
         vm.updateSettings { it.copy(douyinPickTabs = pickTabs) }
         vm.selectMode(Mode.DOUYIN)
         vm.loadDouyinChannelCatalog()
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.channels is Load.Ready && vm.douyinChannelCatalog.isNotEmpty() && serverSettings.get().douyinPickTabs == pickTabs
         }
         vm.selectChannel(vm.channels.valueOrNull!!.first { it.id == "picks" })
         vm.setFilter("tab", "300213")
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds["douyin/picks"]?.load?.valueOrNull?.items?.single()?.id == "kn-1"
         }
@@ -215,7 +215,7 @@ class DouyinPicksUiTest {
             composeRule.onNodeWithText(label).performScrollTo().performClick()
         }
         fun expectOptions(vararg labels: String) {
-            composeRule.waitUntil(5_000) {
+            composeRule.waitUntil(60_000) {
                 ShadowLooper.idleMainLooper()
                 val options = vm.feeds["douyin/picks"]?.load?.valueOrNull?.filters?.single()?.options
                 options?.map { it.label } == labels.toList()
@@ -249,7 +249,7 @@ class DouyinPicksUiTest {
         }
 
         composeRule.runOnIdle { vm.selectMode(Mode.DOUYIN) }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.channels.valueOrNull?.any { it.id == "picks" } == true && feedRequests.any { it.startsWith("recommend|") }
         }
@@ -261,14 +261,14 @@ class DouyinPicksUiTest {
             val picks = vm.channels.valueOrNull!!.first { it.id == "picks" }
             vm.selectChannel(picks)
         }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds["douyin/picks"]?.load is Load.Ready
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("三十分钟讲透计算机网络").assertExists()
         composeRule.onNodeWithText("知识").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             feedRequests.contains("picks|tab=300213") &&
                 vm.feeds["douyin/picks"]?.load?.valueOrNull?.items?.firstOrNull()?.id == "kn-1"
@@ -277,14 +277,14 @@ class DouyinPicksUiTest {
         composeRule.onNodeWithText("量子力学公开课").assertExists()
 
         composeRule.runOnIdle { vm.openSettingsCategory(SettingsCategory.PLATFORM_ACCOUNTS) }
-        composeRule.waitUntil(5_000) {
+        composeRule.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             vm.douyinChannelCatalog.any { it.id == "picks" }
         }
         composeRule.waitForIdle()
         // Hiding the tab on screen moves to the first one shown (#753).
         composeRule.onNodeWithText("抖音「精选」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.settings.hiddenDouyinChannels == listOf("picks") &&
                 vm.channels.valueOrNull?.none { it.id == "picks" } == true
@@ -295,7 +295,7 @@ class DouyinPicksUiTest {
 
         val requestsBeforeReenable = feedRequests.count { it.startsWith("picks|") }
         composeRule.onNodeWithText("抖音「精选」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.settings.hiddenDouyinChannels.isEmpty() &&
                 vm.channels.valueOrNull?.any { it.id == "picks" } == true
@@ -306,12 +306,12 @@ class DouyinPicksUiTest {
 
         // The last tab shown stays.
         composeRule.onNodeWithText("抖音「推荐」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.settings.hiddenDouyinChannels == listOf("recommend") && vm.channelId == "picks"
         }
         composeRule.onNodeWithText("抖音「精选」栏目").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.settings.hiddenDouyinChannels == listOf("recommend", "picks") && vm.channelId == "follow"
         }
@@ -322,7 +322,7 @@ class DouyinPicksUiTest {
 
         // 热搜 hides from the same page.
         composeRule.onNodeWithText("抖音热搜榜").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             serverSettings.get().hideDouyinHot
         }

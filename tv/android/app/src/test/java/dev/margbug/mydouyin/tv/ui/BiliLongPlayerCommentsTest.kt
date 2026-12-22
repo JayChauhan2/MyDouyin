@@ -195,7 +195,7 @@ class BiliLongPlayerCommentsTest {
             app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         }
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -219,7 +219,7 @@ class BiliLongPlayerCommentsTest {
     }
 
     private fun waitForCondition(predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!predicate() && System.currentTimeMillis() < deadline) {
             Thread.sleep(15)
             ShadowLooper.idleMainLooper()
@@ -464,7 +464,7 @@ class BiliLongPlayerCommentsTest {
                 }
             }
             val second = composeRule.onNodeWithContentDescription("评论图片 2 / 2")
-            composeRule.waitUntil(5_000) {
+            composeRule.waitUntil(60_000) {
                 ShadowLooper.idleMainLooper()
                 val pixel = second.renderedPixel(30, 30)
                 pixel.green > 0.95f && pixel.red < 0.05f

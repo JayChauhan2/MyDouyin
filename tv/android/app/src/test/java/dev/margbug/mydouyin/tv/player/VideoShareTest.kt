@@ -141,7 +141,7 @@ class VideoShareTest {
     }
 
     private fun waitFor(predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 8_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!predicate() && System.currentTimeMillis() < deadline) {
             Thread.sleep(15)
             ShadowLooper.idleMainLooper()

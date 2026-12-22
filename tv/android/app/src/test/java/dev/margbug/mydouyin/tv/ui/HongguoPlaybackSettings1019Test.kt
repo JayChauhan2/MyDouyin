@@ -96,7 +96,7 @@ class HongguoPlaybackSettings1019Test {
         core.stop()
     }
 
-    private fun await(ready: () -> Boolean) = compose.waitUntil(5_000) {
+    private fun await(ready: () -> Boolean) = compose.waitUntil(60_000) {
         compose.mainClock.advanceTimeBy(100)
         ShadowLooper.idleMainLooper()
         ready()

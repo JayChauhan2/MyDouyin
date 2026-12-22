@@ -64,7 +64,7 @@ class CommentSheetSlide1212Test {
             }
             PhoneCommentsSheet(controller, core, swipe = CommentSwipe { authorOpened++ }) { dismissed++ }
         }
-        compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("评论2").assertIsDisplayed() }.isSuccess }
+        compose.waitUntil(60_000) { runCatching { compose.onNodeWithText("评论2").assertIsDisplayed() }.isSuccess }
         compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeBy(1_000)
     }

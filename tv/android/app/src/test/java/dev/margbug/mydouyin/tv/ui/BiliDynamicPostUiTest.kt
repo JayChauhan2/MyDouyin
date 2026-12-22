@@ -170,7 +170,7 @@ class BiliDynamicPostUiTest {
         }
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -240,7 +240,7 @@ class BiliDynamicPostUiTest {
             vm.selectMode(Mode.BILI)
             vm.intent(UiIntent.EnterContent)
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds[vm.feedKey(Mode.BILI, "dynamic")]?.load is Load.Ready
         }
@@ -299,7 +299,7 @@ class BiliDynamicPostUiTest {
 
         // Switching filter to "视频" requests type=video and shows only video cards.
         composeRule.onNodeWithText("视频").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             feedFilters.any { it.contains("type=video") } &&
                 (vm.feeds[vm.feedKey(Mode.BILI, "dynamic")]?.load as? Load.Ready)?.value?.items?.size == 1
@@ -345,7 +345,7 @@ class BiliDynamicPostUiTest {
         composeRule.onNodeWithText("第一行正文\n第二行详细内容").assertIsDisplayed()
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("评论"))
         composeRule.onNodeWithText("评论").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             commentIds.contains("comment:11:998877665544332211")
         }
@@ -372,7 +372,7 @@ class BiliDynamicPostUiTest {
             }
         }
         composeRule.runMain { vm.openDynamicPost(card) }
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.dynamicPost?.body != null
         }

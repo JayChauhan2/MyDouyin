@@ -99,7 +99,7 @@ class TvNavigationAndModalTest {
         }
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -371,7 +371,7 @@ class TvNavigationAndModalTest {
         composeRule.runMain {
             vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN))
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             "/api/v1/play/live-room-468" in deletedPlayPaths
         }
@@ -385,7 +385,7 @@ class TvNavigationAndModalTest {
             vm.playback.applyOpenedState(liveSession2, liveReq)
             vm.onStop()
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             "/api/v1/play/live-room-468-stop" in deletedPlayPaths
         }

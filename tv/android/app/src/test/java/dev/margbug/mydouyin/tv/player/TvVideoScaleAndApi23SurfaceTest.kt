@@ -311,7 +311,7 @@ class TvVideoScaleAndApi23SurfaceTest {
             compose.onNodeWithText("平台与账号").performScrollTo().performClick()
             compose.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText("红果偏好分辨率"))
             compose.onNodeWithText("红果偏好分辨率").assertIsDisplayed().performClick()
-            compose.waitUntil(5_000) { saved.lastOrNull()?.hongguoResolution == 1080 }
+            compose.waitUntil(60_000) { saved.lastOrNull()?.hongguoResolution == 1080 }
             assertEquals("", saved.last().preferredQuality)
             compose.onNodeWithText("通用与播放").performScrollTo().performClick()
             compose.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText(label))

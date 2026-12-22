@@ -35,7 +35,7 @@ class NativeReverseBridgeProxy1250Test {
     }
 
     private fun <T> awaitMain(d: Deferred<T>): T {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!d.isCompleted && System.currentTimeMillis() < deadline) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
             if (!d.isCompleted) Thread.sleep(5)

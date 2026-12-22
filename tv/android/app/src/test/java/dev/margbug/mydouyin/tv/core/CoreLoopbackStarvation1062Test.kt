@@ -70,7 +70,7 @@ class CoreLoopbackStarvation1062Test {
     private fun endpoint() = CoreEndpoint(apiBaseUrl = server.url("/").toString().trimEnd('/'), token = "t")
 
     private fun awaitArrived(n: Int) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (server.requestCount < n && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertTrue("${server.requestCount} of $n calls reached the core", server.requestCount >= n)
     }
@@ -80,7 +80,7 @@ class CoreLoopbackStarvation1062Test {
     private fun narrow(perHost: Int) = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = perHost }).build()
 
     private fun awaitQueued(n: Int) {
-        val deadline = System.currentTimeMillis() + 3_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (client.http.dispatcher.queuedCallsCount() < n && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertEquals(n, client.http.dispatcher.queuedCallsCount())
     }

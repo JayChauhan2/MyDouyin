@@ -177,7 +177,7 @@ class MultiWindowOrientation969Test {
     )
 
     private fun ready(vm: AppViewModel): AppViewModel {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()

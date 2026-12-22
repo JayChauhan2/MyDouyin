@@ -162,7 +162,7 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         val sleepScope = TestScope(StandardTestDispatcher())
         val vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()
@@ -263,7 +263,7 @@ class TvSingleModeSearchAndContextMenuTest {
                 Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
         }
@@ -289,7 +289,7 @@ class TvSingleModeSearchAndContextMenuTest {
         field.performTextInput("周杰伦")
         pumpFrames()
         assertEquals("周杰伦", vm.search.text)
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper(300, TimeUnit.MILLISECONDS) // past the suggest debounce
             suggestRequests.contains("douyin:周杰伦")
         }
@@ -307,10 +307,11 @@ class TvSingleModeSearchAndContextMenuTest {
         pumpFrames()
         assertTrue(imm.isSoftInputVisible)
         field.performImeAction()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             searchRequests.contains("douyin:周杰Y")
         }
+        pumpFrames() // the request may reach the server before the box redraws
         assertFalse(imm.isSoftInputVisible)
 
         // 清空 empties the box back to its placeholder.
@@ -346,7 +347,7 @@ class TvSingleModeSearchAndContextMenuTest {
                 }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
         }
@@ -366,7 +367,7 @@ class TvSingleModeSearchAndContextMenuTest {
         composeRule.onNodeWithText("在所有来源中搜索").assertDoesNotExist()
 
         // Wait for immediate single-mode suggest call.
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             suggestRequests.any { it.startsWith("douyin:") }
         }
@@ -374,7 +375,7 @@ class TvSingleModeSearchAndContextMenuTest {
 
         // Even if submitSearch(..., allSources = true) is invoked, locked single-mode search MUST stay on douyin (never all).
         composeRule.runMain { vm.submitSearch("猫咪", allSources = true) }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             searchRequests.contains("douyin:猫咪")
         }
@@ -400,7 +401,7 @@ class TvSingleModeSearchAndContextMenuTest {
         assertEquals(Page.SEARCH, vm.page)
         assertNull(vm.search.lockedMode)
         composeRule.runMain { vm.submitSearch("测试", allSources = true) }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             searchRequests.contains("all:测试")
         }
@@ -417,7 +418,7 @@ class TvSingleModeSearchAndContextMenuTest {
                 }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
         }
@@ -483,7 +484,7 @@ class TvSingleModeSearchAndContextMenuTest {
                 }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]?.load is Load.Ready
         }
@@ -520,7 +521,7 @@ class TvSingleModeSearchAndContextMenuTest {
             vm.showPage(Page.HISTORY)
             vm.intent(UiIntent.EnterContent)
         }
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             vm.history is Load.Ready
         }
@@ -533,7 +534,7 @@ class TvSingleModeSearchAndContextMenuTest {
         }
         pumpFrames()
         composeRule.onNode(hasText("从历史记录移除") and hasClickAction()).assertExists().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 60_000) {
             ShadowLooper.idleMainLooper()
             "douyin:hist-1" in deletedHistoryQueries
         }

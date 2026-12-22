@@ -184,7 +184,7 @@ class PhoneCommentsTest {
     }
 
     private fun waitFor(condition: () -> Boolean) {
-        compose.waitUntil(5_000) {
+        compose.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             condition()
         }

@@ -31,10 +31,10 @@ internal fun <A : ComponentActivity> AndroidComposeTestRule<ActivityScenarioRule
 
 /**
  * Polls [ready] on Robolectric's main looper, avoiding the 2-second empty-root stall before `setContent`.
- * A screen's first composition takes over 4 s on a fast desktop, so CI's slower runner gets well more than 5.
+ * [timeoutMs] is only when to give up: tests taking 4 s on a fast desktop took 40 on a busy one, as CI's are.
  */
 internal fun <A : ComponentActivity> AndroidComposeTestRule<ActivityScenarioRule<A>, A>.awaitMain(
-    timeoutMs: Long = 20_000L,
+    timeoutMs: Long = 60_000L,
     ready: () -> Boolean,
 ) {
     if (hasContentRoot()) {

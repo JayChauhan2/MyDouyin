@@ -252,7 +252,7 @@ class PhoneShortFeedTest {
 
         // The rail's comment button opens the phone comment sheet.
         compose.onNodeWithContentDescription("评论").performClick()
-        compose.waitUntil(5_000) {
+        compose.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             compose.onAllNodes(hasText("手机评论")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -496,7 +496,7 @@ class PhoneShortFeedTest {
     }
 
     private fun poll(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (!condition()) {
             check(System.currentTimeMillis() < deadline) { "timed out; plays=$plays closes=$closes" }
             ShadowLooper.idleMainLooper()
@@ -505,7 +505,7 @@ class PhoneShortFeedTest {
     }
 
     private fun waitFor(condition: () -> Boolean) {
-        compose.waitUntil(5_000) {
+        compose.waitUntil(60_000) {
             ShadowLooper.idleMainLooper()
             condition()
         }
@@ -515,7 +515,7 @@ class PhoneShortFeedTest {
         val app = RuntimeEnvironment.getApplication()
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 60_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)
             ShadowLooper.idleMainLooper()

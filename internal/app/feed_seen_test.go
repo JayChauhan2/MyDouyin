@@ -66,7 +66,7 @@ func TestRecommendLeavesOutWhatItShowed(t *testing.T) {
 		t.Fatalf("after refresh: %v", got)
 	}
 
-	a.flushDiskWriters() // as quitting does
+	a.flushDiskWriters()                          // as quitting does
 	b, feed := run("acc-a", []string{"v3", "v5"}) // the next run
 	b.more(feed)
 	settled(b, feed)
@@ -122,6 +122,7 @@ func TestRecommendForgetsTheOldestShown(t *testing.T) {
 
 	feed, _ = feedOf([]string{"v0", "v1"})
 	b := withRoots(&app{pages: []*page{feed}, settingsFile: file, posted: make(chan func(), 64)})
+	t.Cleanup(b.flushDiskWriters) // its write would meet the temp dir's removal
 	b.more(feed)
 	waitPosted(t, b, func() bool { return feed.done && !feed.fetching })
 	if got := ids(feed); !slices.Equal(got, []string{"v0"}) {

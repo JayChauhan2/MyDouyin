@@ -52,7 +52,7 @@ func TestSheetTabs1033Spacing(t *testing.T) {
 		{langEnglish, true, false, false}, // 285 px of labels in 203: each ends in …
 	} {
 		setUILang(c.lang)
-		var whole ui.Rect // 相关推荐 with room
+		var whole ui.Rect                                // 相关推荐 with room
 		for _, w := range []float32{480, commentsMinW} { // 480: room for every label in the widest UI font
 			e := sheetTabsEnv(t, w, c.mix)
 			last := e.mustFind(t, "相关推荐")

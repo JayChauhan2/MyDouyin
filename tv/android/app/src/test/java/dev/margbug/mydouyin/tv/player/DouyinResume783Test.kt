@@ -99,7 +99,7 @@ class DouyinResume783Test {
         server.shutdown()
     }
 
-    private fun await(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun await(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private fun playing(id: String) = vm.playback.session?.id == id && !vm.playback.switching
 

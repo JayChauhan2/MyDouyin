@@ -217,7 +217,7 @@ class PhoneRedesignUiTest {
     }
 
     private fun awaitCondition(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun createReadyVm(mode: Mode = Mode.BILI): AppViewModel {

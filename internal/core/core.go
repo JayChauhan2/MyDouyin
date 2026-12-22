@@ -72,6 +72,11 @@ type Core struct {
 	// import, from the old adapters' final flush through the last file write.
 	profileMu sync.RWMutex
 
+	// reportTail is closed once a mode's newest play report has run: the next
+	// waits for it, so an older position never lands over a newer one.
+	reportMu   sync.Mutex
+	reportTail map[Mode]<-chan struct{}
+
 	api    *http.Server
 	apiLn  net.Listener
 	remote *http.Server

@@ -210,7 +210,7 @@ class TvSingleModeSearchAndContextMenuTest {
             vm.submitSearch("分页")
             vm.submitSearch("分页")
         }
-        composeRule.awaitMain(5_000) { searchRequests.size >= 2 && vm.search.submission?.loadingMoreKeys?.isEmpty() == true && vm.search.submission?.load is Load.Ready }
+        composeRule.awaitMain { searchRequests.size >= 2 && vm.search.submission?.loadingMoreKeys?.isEmpty() == true && vm.search.submission?.load is Load.Ready }
         pumpFrames()
         val section = vm.search.submission?.load?.valueOrNull?.sections?.first()
         assertEquals("page2", section?.nextCursor)
@@ -224,7 +224,7 @@ class TvSingleModeSearchAndContextMenuTest {
             vm.closeWebLogin()
         }
         composeRule.onNodeWithText("重试加载").performClick()
-        composeRule.awaitMain(5_000) { vm.search.submission?.load?.valueOrNull?.sections?.first()?.items?.size == 2 }
+        composeRule.awaitMain { vm.search.submission?.load?.valueOrNull?.sections?.first()?.items?.size == 2 }
         assertEquals(3, searchRequests.size)
         composeRule.runMain {
             vm.clearInput()

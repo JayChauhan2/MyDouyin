@@ -77,7 +77,7 @@ class FeedCursorExpired874Test {
     }
 
     private fun awaitCondition(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     @Test

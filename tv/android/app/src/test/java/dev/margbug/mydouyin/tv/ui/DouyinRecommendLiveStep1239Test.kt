@@ -54,7 +54,7 @@ class DouyinRecommendLiveStep1239Test {
         Shadows.shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         vm = AppViewModel(app, sleepScope = TestScope())
-        compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+        compose.awaitMain { vm.core != CoreUi.Starting }
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true
             set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
@@ -75,13 +75,13 @@ class DouyinRecommendLiveStep1239Test {
 
     private fun press(key: RemoteKey, thenPlays: String) {
         compose.runMain { vm.onKey(KeyInput(key)) }
-        compose.awaitMain(5_000) { vm.playback.session?.id == thenPlays }
+        compose.awaitMain { vm.playback.session?.id == thenPlays }
     }
 
     @Test fun downFromAPkRoomInRecommendGoesOnToTheFeedsNextVideo() {
         val feed = listOf(video("v1"), live("host"), live("rival"), video("v2"))
         compose.runMain { vm.openCard(feed[1], feed, feedKey = "douyin/recommend") }
-        compose.awaitMain(5_000) { vm.playback.session?.id == "live:host" }
+        compose.awaitMain { vm.playback.session?.id == "live:host" }
 
         press(RemoteKey.DOWN, thenPlays = "live:rival")
         press(RemoteKey.DOWN, thenPlays = "v2")
@@ -93,7 +93,7 @@ class DouyinRecommendLiveStep1239Test {
     @Test fun theLiveChannelStillRingsThroughItsRooms() {
         val rooms = listOf(live("a"), live("b"))
         compose.runMain { vm.openCard(rooms[0], rooms, feedKey = "douyin/live") }
-        compose.awaitMain(5_000) { vm.playback.session?.id == "live:a" }
+        compose.awaitMain { vm.playback.session?.id == "live:a" }
 
         press(RemoteKey.DOWN, thenPlays = "live:b")
         press(RemoteKey.DOWN, thenPlays = "live:a")

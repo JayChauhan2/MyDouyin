@@ -43,7 +43,7 @@ class DouyinAccountsTest {
         """{"accounts":[{"id":"sec-alice","name":"Alice","active":${!bobActive}},{"id":"sec-bob","name":"Bob","active":$bobActive}]}"""
 
     private fun await(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun open() {

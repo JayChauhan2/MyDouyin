@@ -81,7 +81,7 @@ class ReaderChapterImages1104Test {
         server.shutdown()
     }
 
-    private fun await(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun await(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private fun openIn(mode: ReaderMode): Int {
         vm.selectReaderMode(mode)

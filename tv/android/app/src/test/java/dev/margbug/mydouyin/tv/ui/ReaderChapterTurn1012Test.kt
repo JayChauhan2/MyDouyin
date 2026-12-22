@@ -93,7 +93,7 @@ class ReaderChapterTurn1012Test {
         server.shutdown()
     }
 
-    private fun await(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun await(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private val prefetched: ReadChapter?
         get() = AppViewModel::class.java.getDeclaredField("readerNext").run {

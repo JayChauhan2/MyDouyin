@@ -968,12 +968,12 @@ func TestDevBuildCLIInstallsIntoDevProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	InitRuntimePaths() // as main does before RunCLI
+	base, _ := os.UserConfigDir() // before the dev profile moves it, by XDG_CONFIG_HOME or AppData
+	InitRuntimePaths()            // as main does before RunCLI
 	var out, errOut strings.Builder
 	if code, handled := RunCLI([]string{"plugin", "install", src}, &out, &errOut); !handled || code != 0 {
 		t.Fatalf("plugin install: handled %v code %d: %s%s", handled, code, out.String(), errOut.String())
 	}
-	base, _ := os.UserConfigDir()
 	if _, err := os.Stat(filepath.Join(plugin.DefaultPluginsDir(filepath.Join(base, devProfileDirName)), "xhs", "manifest.json")); err != nil {
 		t.Fatalf("not installed in the dev profile: %v", err)
 	}

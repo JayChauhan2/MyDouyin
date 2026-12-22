@@ -142,7 +142,7 @@ class PhoneDetailParityTest {
     }
 
     private fun awaitCondition(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun openSeason1(): AppViewModel {

@@ -78,7 +78,7 @@ class ReaderSleepTimer1217Test {
         Shadows.shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         vm = AppViewModel(app, sleepScope = sleepScope, sleepClockMs = { sleepScope.testScheduler.currentTime })
-        compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+        compose.awaitMain { vm.core != CoreUi.Starting }
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true
             set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
@@ -104,7 +104,7 @@ class ReaderSleepTimer1217Test {
 
     private fun openBook() {
         compose.runMain { vm.openReader(book) }
-        compose.awaitMain(5_000) { vm.reader?.chapter?.valueOrNull?.itemId == "c1" }
+        compose.awaitMain { vm.reader?.chapter?.valueOrNull?.itemId == "c1" }
     }
 
     /** Picks [label] in the reader menu's 定时停止 row, as the remote's OK on it does. */
@@ -123,7 +123,7 @@ class ReaderSleepTimer1217Test {
     @Test fun aCountdownFromTheMenuPausesTheVoiceWhenItRunsOut() {
         openBook()
         compose.runMain { vm.toggleReaderAudio() }
-        compose.awaitMain(5_000) { vm.readerAudio.active }
+        compose.awaitMain { vm.readerAudio.active }
 
         pickInMenu("15 分钟")
         compose.onNodeWithText("定时 · 15:00").assertExists()
@@ -149,7 +149,7 @@ class ReaderSleepTimer1217Test {
         // Without the timer the same chapter end turns on to the next one.
         compose.runMain { vm.dismissSleepExpired() }
         chapterSpoken()
-        compose.awaitMain(5_000) { vm.reader?.chapter?.valueOrNull?.itemId == "c2" }
+        compose.awaitMain { vm.reader?.chapter?.valueOrNull?.itemId == "c2" }
     }
 
     @Test fun offOrLeavingTheReaderTakesTheTimerAwayButASettingsTimerStays() {
@@ -161,7 +161,7 @@ class ReaderSleepTimer1217Test {
 
         pickInMenu("30 分钟")
         compose.runMain { vm.intent(UiIntent.CloseReader) }
-        compose.awaitMain(5_000) { vm.remote !is RemoteState.Reader }
+        compose.awaitMain { vm.remote !is RemoteState.Reader }
         assertEquals(SleepTimerState.Off, vm.sleepTimer.state)
         advanceMinutes(31)
         assertEquals("no countdown was left running", SleepTimerState.Off, vm.sleepTimer.state)
@@ -170,7 +170,7 @@ class ReaderSleepTimer1217Test {
         compose.runMain { vm.selectSleepTimer(SleepTimerPreset.MIN_30) }
         openBook()
         compose.runMain { vm.intent(UiIntent.CloseReader) }
-        compose.awaitMain(5_000) { vm.remote !is RemoteState.Reader }
+        compose.awaitMain { vm.remote !is RemoteState.Reader }
         assertTrue(vm.sleepTimer.state is SleepTimerState.Countdown)
     }
 }

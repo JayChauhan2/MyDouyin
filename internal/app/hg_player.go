@@ -2474,6 +2474,17 @@ func (a *app) hgPlaybackCover(c *ui.Context, h *hgApp, url string) {
 	})
 }
 
+// feedEpisodeText is the episode 刷剧 shows beside the title, or how many there are.
+func (hp *hgPlayer) feedEpisodeText() string {
+	switch {
+	case len(hp.episodes) > 0:
+		return fmt.Sprintf("第 %d/%d 集", hp.episodeNumber(hp.epIdx), len(hp.episodes))
+	case hp.series.EpisodeCount > 0:
+		return fmt.Sprintf("共 %d 集", hp.series.EpisodeCount)
+	}
+	return ""
+}
+
 func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha float32, active bool) bool {
 	if alpha <= 0.01 && !active {
 		return false
@@ -2500,6 +2511,10 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 	}
 	compact := hp.feed && row.Bounds().W > 0 && singleRow < onOff(uiEnglish.Load(), float32(940), 760)
 	stacked := season != "" && compact && singleRow < onOff(uiEnglish.Load(), float32(720), 620)
+	if compact && !stacked {
+		episodeW, _ := c.MeasureText(0, ui.Span{Text: tl(hp.feedEpisodeText()), Size: 12, Weight: 600})
+		stacked = episodeW+18+5+hgFeedBarW(c) > available
+	}
 	if compact {
 		row.Gap(5)
 	}
@@ -2522,10 +2537,8 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		ui.Text(c, tl(hgFirstNonEmpty(hp.series.Title, "剧集播放"))).FontSize(15).FontWeight(700).TextColor(white).SingleLine().Shrink(1).MinWidth(0)
 		var episode string
 		switch {
-		case hp.feed && len(hp.episodes) > 0:
-			episode = fmt.Sprintf("第 %d/%d 集", hp.episodeNumber(hp.epIdx), len(hp.episodes))
-		case hp.feed && hp.series.EpisodeCount > 0:
-			episode = fmt.Sprintf("共 %d 集", hp.series.EpisodeCount)
+		case hp.feed:
+			episode = hp.feedEpisodeText()
 		case len(hp.episodes) > 0:
 			episode = fmt.Sprintf("第 %d 集", hp.episodeNumber(hp.epIdx))
 		}

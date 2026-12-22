@@ -109,7 +109,7 @@ class DanmakuLinesTest {
             val app = compose.activity.application
             if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
             val vm = AppViewModel(app, sleepScope = TestScope())
-            compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+            compose.awaitMain { vm.core != CoreUi.Starting }
             AppViewModel::class.java.getDeclaredField("client").apply {
                 isAccessible = true
                 set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
@@ -122,7 +122,7 @@ class DanmakuLinesTest {
             compose.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText("最多行数"))
             compose.onNodeWithText("自动").assertIsDisplayed()
             compose.onNodeWithText("最多行数").performClick()
-            compose.awaitMain(5_000) { saved.lastOrNull()?.danmakuLines == 2 }
+            compose.awaitMain { saved.lastOrNull()?.danmakuLines == 2 }
             compose.onNodeWithText("2 行").assertIsDisplayed()
         }
     }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket/wsjson"
 
@@ -48,6 +49,9 @@ func TestDouyinRepliesHeldBackOfferLocalVerification(t *testing.T) {
 		}
 	}()
 
+	for deadline := time.Now().Add(3 * time.Second); !c.env.bridge.Connected() && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	a, err := c.mode(ModeDouyin)
 	if err != nil {
 		t.Fatal(err)

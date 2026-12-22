@@ -284,16 +284,22 @@ func TestSearchPromptAskedOnce(t *testing.T) {
 }
 
 // In the narrowest panel, 340 wide, the four tabs and the close button sit
-// on one line, each label whole, none past the panel's edge.
+// on one line, each label whole, none past the panel's edge; 评论 drops its
+// count where the UI font is too wide for it.
 func TestSheetTabsFitNarrowPanel(t *testing.T) {
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	sh := &sheet{total: 123456, done: true, v: dy.Video{ID: "v", AuthorID: "au", Mix: dy.Mix{ID: "m", Name: "某剧"}}}
 	labels := []string{"TA的作品", "评论 " + count(sh.total), "合集", "相关推荐", "关闭评论"}
+	uncounted := false
 	widths := func(winW int) []ui.Rect {
 		tt := ui.NewTester(func(c *ui.Context) { a.commentPanel(c, sh, sideW(float32(winW))) }, winW, 760)
 		var rs []ui.Rect
 		for _, l := range labels {
 			r, ok := tt.Find(l)
+			if !ok && winW == 1100 && l == labels[1] {
+				r, ok = tt.Find("评论")
+				uncounted = true
+			}
 			if !ok {
 				t.Fatalf("%q not shown at %d: %q", l, winW, tt.Texts())
 			}
@@ -306,7 +312,7 @@ func TestSheetTabsFitNarrowPanel(t *testing.T) {
 	}
 	narrow, wide := widths(1100), widths(1600)
 	for i, r := range narrow {
-		if r.X+r.W > 340 || r.W < wide[i].W-0.5 {
+		if r.X+r.W > 340 || r.W < wide[i].W-0.5 && !(uncounted && i == 1) {
 			t.Errorf("%q at %+v in 340, %+v in 420", labels[i], r, wide[i])
 		}
 		if i > 0 && (r.X < narrow[i-1].X+narrow[i-1].W || r.Y > narrow[0].Y+narrow[0].H) {

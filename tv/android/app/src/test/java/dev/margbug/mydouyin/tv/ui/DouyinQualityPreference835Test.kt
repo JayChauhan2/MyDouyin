@@ -137,7 +137,7 @@ class DouyinQualityPreference835Test {
         server.shutdown()
     }
 
-    private fun waitFor(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun waitFor(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private val activeQuality get() = vm.playback.session?.qualities?.firstOrNull { it.active }?.id
 

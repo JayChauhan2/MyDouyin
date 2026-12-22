@@ -94,7 +94,7 @@ internal class PhoneTestCore(private val compose: AndroidComposeTestRule<Activit
         }
     }
 
-    fun await(ready: () -> Boolean) = compose.awaitMain(5_000L, ready)
+    fun await(ready: () -> Boolean) = compose.awaitMain(ready = ready)
 
     fun paths(): List<String> = requests.map { it.first.requestUrl!!.encodedPath }
 

@@ -44,7 +44,7 @@ class DouyinSearchVerify970Test {
     private val cookies get() = CookieManager.getInstance()
 
     private fun await(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun setCookie(pair: String) = cookies.setCookie("https://www.douyin.com/", "$pair; Domain=.douyin.com; Path=/")

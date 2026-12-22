@@ -194,7 +194,7 @@ class YouTubePlaylists758Test {
     }
 
     private fun await(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun sent(call: String) = requests.filter { it.first == call }

@@ -82,7 +82,7 @@ class PhoneLiveLayout1247Test {
         server.start()
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+        compose.awaitMain { vm.core != CoreUi.Starting }
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true
             set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))

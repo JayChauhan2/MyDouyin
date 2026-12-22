@@ -102,7 +102,7 @@ class CompactTouchLayoutAndGridTest {
     private lateinit var vm: AppViewModel
 
     private fun awaitResponse(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun openBrowse(mode: Mode = Mode.BILI, isTv: Boolean = false) {

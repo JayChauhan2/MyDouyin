@@ -801,17 +801,36 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	}
 	c.env.hub.Record(it)
 	if loadedAdapter != nil {
-		go func(a adapter) {
-			defer c.profileMu.RUnlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			_ = a.Report(ctx, p)
-		}(loadedAdapter)
+		c.reportInOrder(loadedAdapter, p)
 	} else {
 		c.profileMu.RUnlock()
 	}
 	c.comp.historyChanged()
 	return map[string]bool{"ok": true}, nil
+}
+
+// reportInOrder hands p to a in the background, after the mode's reports
+// before it. It releases the profileMu read lock the caller holds. The 15 s
+// count from now, so a stuck site holds the lock no longer than one report's.
+func (c *Core) reportInOrder(a adapter, p ProgressReport) {
+	done := make(chan struct{})
+	c.reportMu.Lock()
+	prev := c.reportTail[p.Source]
+	if c.reportTail == nil {
+		c.reportTail = map[Mode]<-chan struct{}{}
+	}
+	c.reportTail[p.Source] = done
+	c.reportMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	go func() {
+		defer c.profileMu.RUnlock()
+		defer close(done)
+		defer cancel()
+		if prev != nil {
+			<-prev
+		}
+		_ = a.Report(ctx, p)
+	}()
 }
 
 // rawCover undoes ImageURL, so the hub keeps the site's own address.

@@ -377,6 +377,10 @@ func TestModeXimalayaListenQuotaMetering(t *testing.T) {
 		}, nil); st != http.StatusOK {
 			t.Fatalf("progress status = %d", st)
 		}
+		c.reportMu.Lock()
+		tail := c.reportTail[ModeXimalaya]
+		c.reportMu.Unlock()
+		<-tail // the mode hears of it after the answer
 	}
 	waitReports := func(n int) []int {
 		t.Helper()

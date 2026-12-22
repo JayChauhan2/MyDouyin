@@ -211,7 +211,7 @@ class PhoneSettingsPickersTest {
     }
 
     private fun awaitCondition(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun createReadyVm(): AppViewModel {

@@ -122,7 +122,7 @@ class DouyinRefreshAndDislikeTest {
         server.shutdown()
     }
 
-    private fun await(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun await(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private fun open(tv: Boolean, channel: String = "recommend", cards: List<MediaCard> = old) {
         vm.openCard(cards.first(), cards, "douyin/$channel")

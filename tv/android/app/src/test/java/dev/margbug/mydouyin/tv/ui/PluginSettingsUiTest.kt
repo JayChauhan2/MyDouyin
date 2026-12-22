@@ -329,7 +329,7 @@ class PluginSettingsUiTest {
             }
         }
         compose.runMain { vm.openPluginSettings(embyMode) }
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("Emby 服务器设置").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { compose.onAllNodesWithText("Emby 服务器设置").fetchSemanticsNodes().isNotEmpty() }
 
         // Status banner, text field, password placeholder & badge.
         compose.onNodeWithText("已连接 · Home Emby (alice)").assertIsDisplayed()
@@ -345,32 +345,32 @@ class PluginSettingsUiTest {
 
         compose.onNodeWithTag("plugin_settings_list").performScrollToNode(hasTestTag("plugin_button_save"))
         compose.onNodeWithTag("plugin_button_save").performClick()
-        compose.awaitMain(5_000) { actionRequests.any { it.actionId == "save_server" } }
+        compose.awaitMain { actionRequests.any { it.actionId == "save_server" } }
 
         val saveReq = actionRequests.first { it.actionId == "save_server" }
         assertEquals("http://192.168.1.99:8096", saveReq.payload["server_url"])
         assertEquals("alice", saveReq.payload["username"])
         assertEquals("save", saveReq.payload["key"])
         assertFalse("blank password must not overwrite saved secret", "password" in saveReq.payload)
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("已应用 save_server").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { compose.onAllNodesWithText("已应用 save_server").fetchSemanticsNodes().isNotEmpty() }
 
         // Enter a new password, submit, verify it is sent, then verify schema reload resets password draft to empty.
         compose.onNodeWithTag("plugin_settings_list").performScrollToNode(hasTestTag("plugin_field_password"))
         compose.onAllNodes(hasSetTextAction())[2].performTextInput("new-secret-99")
         compose.onNodeWithTag("plugin_settings_list").performScrollToNode(hasTestTag("plugin_button_save"))
         compose.onNodeWithTag("plugin_button_save").performClick()
-        compose.awaitMain(5_000) { actionRequests.count { it.actionId == "save_server" } == 2 }
+        compose.awaitMain { actionRequests.count { it.actionId == "save_server" } == 2 }
         assertEquals("new-secret-99", actionRequests.last { it.actionId == "save_server" }.payload["password"])
 
         // Clicking save again after schema reload must NOT resend the old password draft.
         compose.onNodeWithTag("plugin_button_save").performClick()
-        compose.awaitMain(5_000) { actionRequests.count { it.actionId == "save_server" } == 3 }
+        compose.awaitMain { actionRequests.count { it.actionId == "save_server" } == 3 }
         assertFalse("password draft must reset after schema reload", "password" in actionRequests.last { it.actionId == "save_server" }.payload)
 
         // Toggle field sends boolean value.
         compose.onNodeWithTag("plugin_settings_list").performScrollToNode(hasTestTag("plugin_toggle_direct_play"))
         compose.onNodeWithTag("plugin_toggle_direct_play").performClick()
-        compose.awaitMain(5_000) { actionRequests.any { it.actionId == "toggle_direct_play" } }
+        compose.awaitMain { actionRequests.any { it.actionId == "toggle_direct_play" } }
         val toggleReq = actionRequests.first { it.actionId == "toggle_direct_play" }
         assertEquals("direct_play", toggleReq.payload["key"])
         assertEquals("false", toggleReq.payload["value"])
@@ -378,7 +378,7 @@ class PluginSettingsUiTest {
         // Select option pill sends selected value.
         compose.onNodeWithTag("plugin_settings_list").performScrollToNode(hasText("自动"))
         compose.onNodeWithText("自动").performClick()
-        compose.awaitMain(5_000) { actionRequests.any { it.actionId == "set_bitrate" } }
+        compose.awaitMain { actionRequests.any { it.actionId == "set_bitrate" } }
         val selectReq = actionRequests.first { it.actionId == "set_bitrate" }
         assertEquals("bitrate", selectReq.payload["key"])
         assertEquals("auto", selectReq.payload["value"])
@@ -386,7 +386,7 @@ class PluginSettingsUiTest {
         // List item toggle sends item_id + op=toggle + enabled=false.
         compose.onNodeWithTag("plugin_settings_list").performScrollToNode(hasTestTag("plugin_list_toggle_srv-1"))
         compose.onNodeWithTag("plugin_list_toggle_srv-1").performClick()
-        compose.awaitMain(5_000) { actionRequests.any { it.actionId == "manage_servers" && it.payload["op"] == "toggle" } }
+        compose.awaitMain { actionRequests.any { it.actionId == "manage_servers" && it.payload["op"] == "toggle" } }
         val listReq = actionRequests.first { it.actionId == "manage_servers" && it.payload["op"] == "toggle" }
         assertEquals("servers", listReq.payload["key"])
         assertEquals("srv-1", listReq.payload["item_id"])
@@ -403,7 +403,7 @@ class PluginSettingsUiTest {
             }
         }
         compose.runMain { vm.openPluginSettings(embyMode) }
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("手机扫码一键输入长地址与密码").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { compose.onAllNodesWithText("手机扫码一键输入长地址与密码").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithTag("tv_plugin_remote_qr_card").assertIsDisplayed()
         compose.onNodeWithText("http://192.168.1.100:43212/remote").assertIsDisplayed()
@@ -426,10 +426,10 @@ class PluginSettingsUiTest {
             }
         }
         compose.onNodeWithText("插件市场").performClick()
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("Emby 媒体库").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { compose.onAllNodesWithText("Emby 媒体库").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("tv_market_plugin_settings_emby").performClick()
-        compose.awaitMain(5_000) { vm.pluginSettings.open && vm.pluginSettings.mode == embyMode }
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("Emby 服务器设置").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { vm.pluginSettings.open && vm.pluginSettings.mode == embyMode }
+        compose.awaitMain { compose.onAllNodesWithText("Emby 服务器设置").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -440,12 +440,12 @@ class PluginSettingsUiTest {
                 AppRoot(vm)
             }
         }
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("打开插件设置").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { compose.onAllNodesWithText("打开插件设置").fetchSemanticsNodes().isNotEmpty() }
         // Top-bar icon button is mounted when modeSupportsPluginSettings is true.
         compose.onNodeWithContentDescription("插件设置").assertExists()
         // Clicking empty-state CTA opens PluginSettingsSheet.
         compose.onNodeWithText("打开插件设置").performClick()
-        compose.awaitMain(5_000) { vm.pluginSettings.open && compose.onAllNodesWithText("Emby 服务器设置").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { vm.pluginSettings.open && compose.onAllNodesWithText("Emby 服务器设置").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -457,7 +457,7 @@ class PluginSettingsUiTest {
             }
         }
         compose.runMain { vm.openPluginSettings(embyMode) }
-        compose.awaitMain(5_000) { settingsFetches.get() >= 1 }
+        compose.awaitMain { settingsFetches.get() >= 1 }
 
         val prevSettings = settingsFetches.get()
         val prevModes = modesFetches.get()
@@ -473,14 +473,14 @@ class PluginSettingsUiTest {
             onEvent.invoke(vm, CoreEvent.PluginSettingsUpdated(mode = embyMode, reload = true))
         }
 
-        compose.awaitMain(5_000) {
+        compose.awaitMain {
             settingsFetches.get() > prevSettings &&
                 modesFetches.get() > prevModes &&
                 authFetches.get() > prevAuth &&
                 channelsFetches.get() > prevChannels &&
                 feedFetches.get() > prevFeed
         }
-        compose.awaitMain(5_000) { compose.onAllNodesWithText("已连接 · Remote Synced").fetchSemanticsNodes().isNotEmpty() }
+        compose.awaitMain { compose.onAllNodesWithText("已连接 · Remote Synced").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -513,7 +513,7 @@ class PluginSettingsUiTest {
         val app = compose.activity.application
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
-        compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+        compose.awaitMain { vm.core != CoreUi.Starting }
         AppViewModel::class.java.getDeclaredField("client").apply {
             isAccessible = true
             set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t", remoteWebUrl = remoteWebUrl)))
@@ -545,7 +545,7 @@ class PluginSettingsUiTest {
         compose.runMain {
             vm.selectMode(embyMode)
         }
-        compose.awaitMain(5_000) { vm.mode == embyMode && vm.channels is Load.Ready }
+        compose.awaitMain { vm.mode == embyMode && vm.channels is Load.Ready }
         return vm
     }
 }

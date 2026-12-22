@@ -62,7 +62,7 @@ class ShortCoverGrid813UiTest {
     private val vms = mutableListOf<AppViewModel>()
 
     private fun await(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun newViewModel(): AppViewModel {

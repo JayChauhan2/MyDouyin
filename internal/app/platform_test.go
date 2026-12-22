@@ -467,7 +467,7 @@ func TestTikTokAccountRefreshes(t *testing.T) {
 	// Followed on the phone: the card, opened, shows it.
 	following.Store(5)
 	tt := newTester(a)
-	pic, ok := tt.Find("Me")
+	pic, ok := tt.Find("我的") // the picture's button: the name beside it needs room Linux's window buttons take
 	if !ok {
 		t.Fatal("no account picture in the top bar")
 	}

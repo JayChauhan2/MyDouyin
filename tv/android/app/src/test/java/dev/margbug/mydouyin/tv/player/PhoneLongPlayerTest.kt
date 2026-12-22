@@ -143,7 +143,7 @@ class PhoneLongPlayerTest {
         else -> Detail()
     }
 
-    private fun waitFor(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun waitFor(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private fun open(session: PlaySession, video: VideoSize? = VideoSize(1280, 720), live: Boolean = false) {
         if (vm.remote !is RemoteState.LongPlayer) vm.intent(UiIntent.PlayLong(live = live))

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,6 +111,9 @@ func TestTikTokRefreshesForbiddenVideoOnce(t *testing.T) {
 				t.Fatalf("TikTok details %d, Douyin asked %d, expired requests %d, fresh %d", web.details, len(douyinAsked()), stale.Load(), fresh.Load())
 			}
 			if tc.plays {
+				if runtime.GOOS == "linux" && testing.Short() {
+					t.Skip("fetched from the new address; GStreamer runtime is skipped in short Linux CI")
+				}
 				if s.err != nil || s.vp == nil || s.v.PlayURL != freshURL {
 					t.Fatalf("not played from the new address: err=%v vp=%v url=%q", s.err, s.vp, s.v.PlayURL)
 				}

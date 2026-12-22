@@ -119,7 +119,7 @@ class YouTube758UiTest {
     }
 
     private fun await(ready: () -> Boolean) {
-        compose.awaitMain(5_000) { ready() }
+        compose.awaitMain { ready() }
     }
 
     private fun sent(method: String, path: String) = requests.filter { it.first == "$method $path" }.map { it.second }

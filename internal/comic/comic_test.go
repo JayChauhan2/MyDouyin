@@ -287,16 +287,16 @@ class CryptoTestSource extends ComicSource {
 		t.Fatalf("Search: %v", err)
 	}
 	var got struct {
-		UTF8Back  string `json:"utf8Back"`
-		GBKHex    string `json:"gbkHex"`
-		GBKBack   string `json:"gbkBack"`
-		B64Back   string `json:"b64Back"`
-		MD5Hex    string `json:"md5Hex"`
-		SHA1Hex   string `json:"sha1Hex"`
-		SHA256Hex string `json:"sha256Hex"`
-		SHA512Len int    `json:"sha512Len"`
-		HMACHex   string `json:"hmacHex"`
-		HMACMatch bool   `json:"hmacMatch"`
+		UTF8Back      string `json:"utf8Back"`
+		GBKHex        string `json:"gbkHex"`
+		GBKBack       string `json:"gbkBack"`
+		B64Back       string `json:"b64Back"`
+		MD5Hex        string `json:"md5Hex"`
+		SHA1Hex       string `json:"sha1Hex"`
+		SHA256Hex     string `json:"sha256Hex"`
+		SHA512Len     int    `json:"sha512Len"`
+		HMACHex       string `json:"hmacHex"`
+		HMACMatch     bool   `json:"hmacMatch"`
 		CBCEncB64     string `json:"cbcEncB64"`
 		CBCDec        string `json:"cbcDec"`
 		CBCPadLen     int    `json:"cbcPadLen"`
@@ -1943,7 +1943,11 @@ class PromptTestSource extends ComicSource {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded, got %v", err)
 	}
-	if pending := mgr.PendingPrompts(); len(pending) != 0 {
+	pending := mgr.PendingPrompts() // Ask drops it on its own goroutine
+	for deadline := time.Now().Add(3 * time.Second); len(pending) != 0 && time.Now().Before(deadline); pending = mgr.PendingPrompts() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(pending) != 0 {
 		t.Fatalf("expected 0 pending prompts after ctx timeout, got %+v", pending)
 	}
 }
@@ -2394,10 +2398,10 @@ class CancelRecoverSource extends ComicSource {
 	}
 
 	var (
-		wg2       sync.WaitGroup
-		err1      error
-		det2      ComicDetail
-		err2      error
+		wg2  sync.WaitGroup
+		err1 error
+		det2 ComicDetail
+		err2 error
 	)
 	wg2.Add(2)
 	go func() {

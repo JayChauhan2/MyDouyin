@@ -1660,14 +1660,14 @@ func (a *app) brandSwitcher(c *ui.Context) {
 		}
 
 		if a.mode == modeLive && !(a.split.on && a.split.detached && a.split.side == modeLive) {
-			pb := ui.ButtonBase(c.Key("brand-live-popout")).Row().Height(30).Padding(0, 9).Gap(5).Radius(8).
+			pb := ui.ButtonBase(c.Key("brand-live-popout")).Row().Height(30).Padding(0, 9).Gap(5).Radius(8).Shrink(1).MinWidth(31).
 				AlignItems(ui.Center).FocusRing(false).Label(tl("弹出副窗")).
 				Tooltip(tl("弹出到副屏独立窗口（主窗口可全屏刷抖音 / B站）")).Border(1, pal.hairline)
 			pb.Background(onOff(pb.Hovered(), pal.press, pal.hover))
 			pb.Children(func() {
 				ui.Icon(c, iconExternalWindow).Size(13, 13).TextColor(pal.accent)
 				ui.Text(c, tl("弹出副窗")).FontSize(12).FontWeight(600).
-					TextColor(onOff(pb.Hovered(), pal.strong, pal.text)).SingleLine()
+					TextColor(onOff(pb.Hovered(), pal.strong, pal.text)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 			if pb.Clicked() {
 				a.openSplitWindow(modeLive)

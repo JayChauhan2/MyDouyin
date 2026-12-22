@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,6 +120,38 @@ func TestDongpianProgressResumesAcrossRestart(t *testing.T) {
 		}
 		report(c, card, 1, 315, 1440)
 		awaitDetail(c, func(d Detail) bool { return d.ResumePositionSec == 315 })
+	}
+}
+
+type slowReporter struct {
+	adapter
+	got chan int
+}
+
+func (s slowReporter) Report(_ context.Context, r ProgressReport) error {
+	if r.PositionSec == 315 {
+		time.Sleep(50 * time.Millisecond)
+	}
+	s.got <- r.PositionSec
+	return nil
+}
+
+// The site still busy with an older position hears of the newer one after it,
+// so playing over from the start does not come back to where it was.
+func TestPlayReportsReachTheModeInOrder(t *testing.T) {
+	c := &Core{}
+	s := slowReporter{got: make(chan int, 3)}
+	want := []int{315, 4, 9}
+	for _, pos := range want {
+		c.profileMu.RLock()
+		c.reportInOrder(s, ProgressReport{Source: ModeDongpian, PositionSec: pos})
+	}
+	c.profileMu.Lock() // every report has let go of it
+	defer c.profileMu.Unlock()
+	for _, pos := range want {
+		if got := <-s.got; got != pos {
+			t.Fatalf("reported %d, want %d of %v", got, pos, want)
+		}
 	}
 }
 

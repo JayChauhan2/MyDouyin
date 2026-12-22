@@ -284,7 +284,7 @@ class TvVideoScaleAndApi23SurfaceTest {
             val app = compose.activity.application
             if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
             val vm = AppViewModel(app, sleepScope = TestScope())
-            compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+            compose.awaitMain { vm.core != CoreUi.Starting }
             AppViewModel::class.java.getDeclaredField("client").apply {
                 isAccessible = true
                 set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))
@@ -303,7 +303,7 @@ class TvVideoScaleAndApi23SurfaceTest {
                 }
             }
             fun checkSaved(mode: VideoScaleMode) {
-                compose.awaitMain(5_000) { saved.lastOrNull()?.shortVideoScale == mode }
+                compose.awaitMain { saved.lastOrNull()?.shortVideoScale == mode }
                 compose.runMain { assertEquals(mode, vm.settings.shortVideoScale) }
             }
             val label = "短视频画面缩放"

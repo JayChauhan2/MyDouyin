@@ -237,20 +237,8 @@ func hgSegmented(c *ui.Context, key, name string, labels []string, sel int, comp
 			case b.Hovered():
 				b.Background(ui.RGBA(255, 255, 255, 0.14))
 			}
-			if compact && uiEnglish.Load() {
-				switch label {
-				case "换一部":
-					label = "整剧"
-				case "换一集":
-					label = "单集"
-				case "真人剧":
-					label = "真人"
-				case "漫剧":
-					label = "动画"
-				}
-			}
 			b.Children(func() {
-				ui.Text(c, tl(label)).FontSize(12).FontWeight(600).TextColor(onOff(on, ui.RGB(20, 20, 20), ui.RGBA(255, 255, 255, 0.78))).SingleLine()
+				ui.Text(c, tl(hgSegmentText(label, compact))).FontSize(12).FontWeight(600).TextColor(onOff(on, ui.RGB(20, 20, 20), ui.RGBA(255, 255, 255, 0.78))).SingleLine()
 			})
 			hovered = hovered || b.Hovered()
 			if b.Clicked() {
@@ -259,6 +247,40 @@ func hgSegmented(c *ui.Context, key, name string, labels []string, sel int, comp
 		}
 	})
 	return clicked, hovered
+}
+
+// hgSegmentText is what a choice of hgSegmented shows: compact in English, a shorter word.
+func hgSegmentText(label string, compact bool) string {
+	if compact && uiEnglish.Load() {
+		switch label {
+		case "换一部":
+			return "整剧"
+		case "换一集":
+			return "单集"
+		case "真人剧":
+			return "真人"
+		case "漫剧":
+			return "动画"
+		}
+	}
+	return label
+}
+
+// hgFeedBarW is how wide the compact hgFeedBar is, 追剧's icon after it: the
+// texts in the UI font, which on Linux may be far wider than macOS's.
+func hgFeedBarW(c *ui.Context) float32 {
+	text := func(s string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: tl(s), Size: 12, Weight: 600})
+		return w
+	}
+	w := float32(4 + 4 + 20 + 25 + 3*5) // both segmented's ends, 看完整's padding, 追剧's icon, the gaps
+	for _, label := range []string{"换一部", "换一集"} {
+		w += text(hgSegmentText(label, true)) + 6
+	}
+	for _, sc := range hgFeedScopes {
+		w += text(hgSegmentText(sc.label, true)) + 6
+	}
+	return w + text("看完整")
 }
 
 // hgFeedBar is 刷剧's part of the bar over the video (#62): what the wheel

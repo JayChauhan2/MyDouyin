@@ -791,7 +791,8 @@ final class MockMediaRepository: MediaRepository {
             title: titles[safeIdx],
             wordCount: 3180,
             paragraphs: paragraphs,
-            tocTitles: titles
+            tocTitles: titles,
+            bookStatus: (book.badge == "已完结" || book.badge == "连载中") ? book.badge : ""
         )
     }
 
@@ -1096,5 +1097,16 @@ final class MockMediaRepository: MediaRepository {
         if !card.badge.isEmpty { out.append(card.badge) }
         out.append(card.source.label)
         return out
+    }
+
+    func douyinShareFriends() -> [DouyinShareFriendItem] {
+        [
+            DouyinShareFriendItem(id: "sec-demo-1", uid: "1001", name: "阿明", nickname: "小明同学", avatarURL: nil, rawAvatarURL: "", isGroup: false, artworkMood: .crimsonGold),
+            DouyinShareFriendItem(id: "sec-demo-2", uid: "1002", name: "林知夏", nickname: "知夏", avatarURL: nil, rawAvatarURL: "", isGroup: false, artworkMood: .forestJade),
+            DouyinShareFriendItem(id: "558899", uid: "", name: "周末约饭群", nickname: "", avatarURL: nil, rawAvatarURL: "", isGroup: true, artworkMood: .warmOchre),
+            DouyinShareFriendItem(id: "sec-demo-3", uid: "1003", name: "周远山", nickname: "远山摄影", avatarURL: nil, rawAvatarURL: "", isGroup: false, artworkMood: .slateCobalt),
+            DouyinShareFriendItem(id: "sec-demo-4", uid: "1004", name: "小橘子", nickname: "橘子汽水", avatarURL: nil, rawAvatarURL: "", isGroup: false, artworkMood: .coralRose),
+            DouyinShareFriendItem(id: "sec-demo-5", uid: "1005", name: "陈屿", nickname: "陈屿Studio", avatarURL: nil, rawAvatarURL: "", isGroup: false, artworkMood: .midnightCyan),
+        ]
     }
 }

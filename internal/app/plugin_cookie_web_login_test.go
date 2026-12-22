@@ -225,6 +225,94 @@ func TestPluginCookieFromInputAllFiveFormats(t *testing.T) {
 	}
 }
 
+func TestPluginCookieFromInputWindowsDevTools1243(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "Windows cmd cURL with ^% escapes and escaped inner quotes before web_session",
+			raw: "curl ^\"https://edith.xiaohongshu.com/api/sns/web/v2/user/me^\" ^\r\n" +
+				"  -H ^\"accept: application/json, text/plain, */*^\" ^\r\n" +
+				"  -b ^\"a1=a1tok; unread=^%7B^%22ub^%22^%3A^%22694^%22^%7D; foo=^\\^\"bar^\\^\"; web_session=040069member^\" ^\r\n" +
+				"  -H ^\"origin: https://www.xiaohongshu.com^\"",
+			want: `a1=a1tok; unread=%7B%22ub%22%3A%22694%22%7D; foo="bar"; web_session=040069member`,
+		},
+		{
+			name: "Windows cmd cURL single line",
+			raw:  `curl ^"https://edith.xiaohongshu.com/api/sns/web/v2/user/me^" -b ^"a1=a1tok; web_session=040069member^"`,
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Bash cURL with ANSI-C $'...' quoting",
+			raw:  "curl 'https://edith.xiaohongshu.com/api/sns/web/v2/user/me' \\\n  -b $'a1=a1tok; web_session=040069member'",
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Bash cURL with POSIX escaped single quote",
+			raw:  "curl 'https://edith.xiaohongshu.com/api/sns/web/v2/user/me' \\\n  -H 'cookie: note='\\''hi'\\''; web_session=040069member'",
+			want: "note='hi'; web_session=040069member",
+		},
+		{
+			name: "Windows Copy as PowerShell WebRequestSession cookies",
+			raw: "$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession\r\n" +
+				"$session.Cookies.Add((New-Object System.Net.Cookie(\"a1\", \"a1tok\", \"/\", \".xiaohongshu.com\")))\r\n" +
+				"$session.Cookies.Add((New-Object System.Net.Cookie(\"web_session\", \"040069member\", \"/\", \".xiaohongshu.com\")))\r\n" +
+				"Invoke-WebRequest -UseBasicParsing -Uri \"https://edith.xiaohongshu.com/api/sns/web/v2/user/me\" -WebSession $session",
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Windows Copy as PowerShell Headers cookie",
+			raw: "Invoke-WebRequest -Uri \"https://edith.xiaohongshu.com/api/sns/web/v2/user/me\" -Headers @{\r\n" +
+				"  \"accept\"=\"application/json\"\r\n" +
+				"  \"cookie\"=\"a1=a1tok; web_session=040069member\"\r\n}",
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Multiline HTTP Request Headers block",
+			raw: "GET /api/sns/web/v2/user/me HTTP/2\r\n" +
+				"accept: application/json\r\n" +
+				"cookie: a1=a1tok; web_session=040069member\r\n" +
+				"origin: https://www.xiaohongshu.com",
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Chrome DevTools two-line Headers copy",
+			raw:  "accept\r\napplication/json\r\ncookie\r\na1=a1tok; web_session=040069member\r\norigin\r\nhttps://www.xiaohongshu.com",
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Chrome DevTools Application Cookies TSV (must not be misparsed as Netscape)",
+			raw: "a1\ta1tok\t.xiaohongshu.com\t/\t2027-12-22T00:00:00.000Z\t54\t\t\tMedium\r\n" +
+				"web_session\t040069member\t.xiaohongshu.com\t/\t2027-12-22T00:00:00.000Z\t50\t✓\t✓\tNone\tMedium",
+			want: "a1=a1tok; web_session=040069member",
+		},
+		{
+			name: "Quoted raw cookie string",
+			raw:  `"a1=a1tok; web_session=040069member"`,
+			want: "a1=a1tok; web_session=040069member",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pluginCookieFromInput(tc.raw); got != tc.want {
+				t.Fatalf("pluginCookieFromInput() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	xhsM := plugin.Manifest{ID: "xhs"}
+	if _, _, ok := pluginDetectClipboardCookie(xhsM, "a1=a1tok; webId=wid123"); ok {
+		t.Fatal("XHS clipboard auto-sense should ignore cookies without web_session")
+	}
+	ps := "$session.Cookies.Add((New-Object System.Net.Cookie(\"a1\", \"a1tok\", \"/\", \".xiaohongshu.com\")))\n" +
+		"$session.Cookies.Add((New-Object System.Net.Cookie(\"web_session\", \"040069member\", \"/\", \".xiaohongshu.com\")))"
+	if got, _, ok := pluginDetectClipboardCookie(xhsM, ps); !ok || got != "a1=a1tok; web_session=040069member" {
+		t.Fatalf("pluginDetectClipboardCookie(xhs PowerShell) = (%q, %v)", got, ok)
+	}
+}
+
 func TestPluginSupportsCookieWebLogin(t *testing.T) {
 	twitter := newTwitterCookieWebManifest()
 	if !pluginSupportsCookieWebLogin(twitter) {

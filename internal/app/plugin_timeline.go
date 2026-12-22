@@ -565,6 +565,8 @@ func (p *pluginApp) timelineNoteState(card plugin.CatalogCard, detail *plugin.Wo
 				s.Likes = ds.Likes
 			}
 		}
+		s.AuthorID = pluginFirstNonEmpty(s.AuthorID, detail.Card.AuthorID)
+		s.AuthorHandle = pluginFirstNonEmpty(s.AuthorHandle, detail.Card.AuthorHandle)
 		s.AuthorVerified = pluginFirstNonEmpty(s.AuthorVerified, detail.Card.AuthorVerified)
 		s.AuthorAvatarSquare = s.AuthorAvatarSquare || detail.Card.AuthorAvatarSquare
 	}
@@ -721,20 +723,47 @@ func timelinePhotoFullURL(raw string) string {
 	return raw
 }
 
-func (a *app) pluginTimelineCopyTweetURL(card plugin.CatalogCard, social *plugin.NoteSocial) {
+func timelinePostURL(card plugin.CatalogCard, social *plugin.NoteSocial) string {
+	id := strings.TrimSpace(pluginFirstNonEmpty(card.ID, card.WorkID))
+	if id == "" {
+		return ""
+	}
+	if strings.HasPrefix(id, "http://") || strings.HasPrefix(id, "https://") {
+		return id
+	}
 	_, handle, _, _, _ := timelineAuthorInfo(card, social)
 	clean := strings.TrimPrefix(strings.TrimSpace(handle), "@")
-	var link string
 	if clean != "" {
-		link = fmt.Sprintf("https://x.com/%s/status/%s", clean, strings.TrimSpace(card.ID))
-	} else {
-		link = fmt.Sprintf("https://x.com/i/status/%s", strings.TrimSpace(card.ID))
+		return fmt.Sprintf("https://x.com/%s/status/%s", url.PathEscape(clean), url.PathEscape(id))
+	}
+	return fmt.Sprintf("https://x.com/i/web/status/%s", url.PathEscape(id))
+}
+
+func (a *app) pluginTimelineCopyTweetURL(card plugin.CatalogCard, social *plugin.NoteSocial) {
+	link := timelinePostURL(card, social)
+	if link == "" {
+		return
 	}
 	if err := copyText(link); err != nil {
 		a.toast = "复制失败：" + err.Error()
 		return
 	}
-	a.toast = "已复制推文链接"
+	a.toast = "已复制帖子链接"
+}
+
+func (a *app) pluginTimelinePostMenu(el ui.Element, card plugin.CatalogCard, social *plugin.NoteSocial) {
+	link := timelinePostURL(card, social)
+	if link == "" {
+		return
+	}
+	el.ContextMenu(func(m *ui.Menu) {
+		if m.Item(tl("复制帖子链接")).Chosen() {
+			a.pluginTimelineCopyTweetURL(card, social)
+		}
+		if m.Item(tl("在浏览器中打开")).Chosen() {
+			a.openInBrowser(link)
+		}
+	})
 }
 
 // timelineSegs splits microblog text into plain words, #hashtags, and @mentions.
@@ -1028,7 +1057,7 @@ func (a *app) pluginTimelineRightRail(c *ui.Context, p *pluginApp, key string, r
 
 // ---------- Sticky Headers & Shared Chrome ----------
 
-func (a *app) pluginTimelineBackHeader(c *ui.Context, p *pluginApp, key, title, subtitle, verified string, rawTitle bool) {
+func (a *app) pluginTimelineBackHeader(c *ui.Context, p *pluginApp, key, title, subtitle, verified string, rawTitle bool, trailing func()) {
 	s := p.uiScale()
 	hdrH := tlPx(timelineHeaderH, s)
 	backSz := tlPx(36, s)
@@ -1054,6 +1083,9 @@ func (a *app) pluginTimelineBackHeader(c *ui.Context, p *pluginApp, key, title, 
 				rawText(c, subtitle).FontSize(tlFont(12.5, s)).TextColor(pal.muted).SingleLine()
 			}
 		})
+		if trailing != nil {
+			trailing()
+		}
 	})
 }
 
@@ -1508,6 +1540,7 @@ func (a *app) pluginTimelineTweetRow(c *ui.Context, p *pluginApp, key string, ca
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
+		a.pluginTimelinePostMenu(row, card, social)
 		row.Children(func() {
 			if hasCtx {
 				ui.Column(c.Key(key + ":wrap")).Children(func() {
@@ -1871,9 +1904,12 @@ func (a *app) pluginTimelineActionBar(
 	btnPadX := tlPx(6, s)
 	btnGap := tlPx(5, s)
 
-	actionBtn := func(k string, icon *ui.SVG, count int64, active bool, activeCol ui.Color, label string, onClick func()) {
+	actionBtn := func(k string, icon *ui.SVG, count int64, active bool, activeCol ui.Color, label, tooltip string, onClick func()) {
 		b := ui.ButtonBase(c.Key(key + "-" + k)).Row().Height(barH).PaddingX(btnPadX).Gap(btnGap).Radius(barH / 2).
 			AlignItems(ui.Center).FocusRing(false).Label(tl(label))
+		if tooltip != "" {
+			b.Tooltip(tl(tooltip))
+		}
 		hovered := b.Hovered()
 		col := pal.muted
 		if active || hovered {
@@ -1896,7 +1932,7 @@ func (a *app) pluginTimelineActionBar(
 
 	ui.Row(c.Key(key)).Height(barH).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 		// 1. Reply
-		actionBtn("reply", iconCommentLine, social.Comments, false, accent, "回复", func() {
+		actionBtn("reply", iconCommentLine, social.Comments, false, accent, "回复", "", func() {
 			if onReply != nil {
 				onReply()
 			} else if cm != nil {
@@ -1905,14 +1941,14 @@ func (a *app) pluginTimelineActionBar(
 		})
 
 		// 2. Repost
-		actionBtn("repost", iconRepost, social.Shares, social.Reposted, timelineRepostColor, "转发", func() {
+		actionBtn("repost", iconRepost, social.Shares, social.Reposted, timelineRepostColor, "转发", "", func() {
 			if canInteract {
 				a.pluginInteract(p, st, card.ID, plugin.InteractRepost)
 			}
 		})
 
 		// 3. Like
-		actionBtn("like", onOff(social.Liked, iconHeartFill, iconHeart), social.Likes, social.Liked, timelineLikeColor, "赞", func() {
+		actionBtn("like", onOff(social.Liked, iconHeartFill, iconHeart), social.Likes, social.Liked, timelineLikeColor, "赞", "", func() {
 			if canInteract {
 				a.pluginInteract(p, st, card.ID, plugin.InteractLike)
 			}
@@ -1930,22 +1966,22 @@ func (a *app) pluginTimelineActionBar(
 
 		// 5. Bookmark & Share
 		if detailMode {
-			actionBtn("bookmark", onOff(social.Collected, iconBookmarkFill, iconBookmark), social.Collects, social.Collected, accent, "书签", func() {
+			actionBtn("bookmark", onOff(social.Collected, iconBookmarkFill, iconBookmark), social.Collects, social.Collected, accent, "书签", "", func() {
 				if canInteract {
 					a.pluginInteract(p, st, card.ID, plugin.InteractCollect)
 				}
 			})
-			actionBtn("share", iconShare, 0, false, accent, "分享", func() {
+			actionBtn("share", iconShare, 0, false, accent, "分享", "复制帖子链接", func() {
 				a.pluginTimelineCopyTweetURL(card, &social)
 			})
 		} else {
 			ui.Row(c.Key(key + "-right")).Gap(tlPx(4, s)).AlignItems(ui.Center).Children(func() {
-				actionBtn("bookmark", onOff(social.Collected, iconBookmarkFill, iconBookmark), 0, social.Collected, accent, "书签", func() {
+				actionBtn("bookmark", onOff(social.Collected, iconBookmarkFill, iconBookmark), 0, social.Collected, accent, "书签", "", func() {
 					if canInteract {
 						a.pluginInteract(p, st, card.ID, plugin.InteractCollect)
 					}
 				})
-				actionBtn("share", iconShare, 0, false, accent, "分享", func() {
+				actionBtn("share", iconShare, 0, false, accent, "分享", "复制帖子链接", func() {
 					a.pluginTimelineCopyTweetURL(card, &social)
 				})
 			})
@@ -2048,7 +2084,28 @@ func (a *app) pluginTimelineDetailView(
 
 	a.pluginTimelineShell(c, p, key, &p.tl.detailScroll, false,
 		func(_ float32) {
-			a.pluginTimelineBackHeader(c, p, key+"-head", "帖子", "", "", false)
+			a.pluginTimelineBackHeader(c, p, key+"-head", "帖子", "", "", false, func() {
+				if timelinePostURL(card, social) == "" {
+					return
+				}
+				s := p.uiScale()
+				accent := pluginTimelineAccent(p)
+				btnH := tlPx(30, s)
+				b := ui.ButtonBase(c.Key(key+"-copy-link")).Row().Height(btnH).PaddingX(tlPx(12, s)).Gap(tlPx(5, s)).Radius(btnH/2).
+					AlignItems(ui.Center).Shrink(0).FocusRing(false).Label(tl("复制帖子链接")).Tooltip(tl("复制帖子链接"))
+				hovered := b.Hovered()
+				b.Background(onOff(hovered, accent.Alpha(0.14), pal.pillBg)).
+					Border(1, onOff(hovered, accent.Alpha(0.45), pal.hairline))
+				b.Children(func() {
+					col := onOff(hovered, accent, pal.text)
+					ui.Icon(c, iconLink).Size(tlPx(14, s), tlPx(14, s)).TextColor(col)
+					ui.Text(c, tl("复制链接")).FontSize(tlFont(12.5, s)).FontWeight(600).TextColor(col).SingleLine()
+				})
+				if b.Clicked() {
+					a.pluginTimelineCopyTweetURL(card, social)
+				}
+				a.pluginTimelinePostMenu(b, card, social)
+			})
 		},
 		func(centerW float32) {
 			s := p.uiScale()
@@ -2059,7 +2116,9 @@ func (a *app) pluginTimelineDetailView(
 			mediaW := max(tlPx(260, s), centerW-2*padX)
 
 			// Focal Post block — NO opaque background so videoStage's nativeSurface punches through!
-			ui.Column(c.Key(key+"-focal")).Padding(padY, padX, 0, padX).Gap(tlPx(11, s)).Children(func() {
+			focal := ui.Column(c.Key(key+"-focal")).Padding(padY, padX, 0, padX).Gap(tlPx(11, s))
+			a.pluginTimelinePostMenu(focal, card, social)
+			focal.Children(func() {
 				// Author header + high-contrast Follow pill.
 				ui.Row(c).Gap(avGap).AlignItems(ui.Center).Children(func() {
 					a.pluginPersonButton(c, p, key+"-author", who, func(over bool) {
@@ -2398,6 +2457,12 @@ func (a *app) pluginTimelineReplyItemRow(
 		if row.Hovered() {
 			row.Background(pal.hover)
 		}
+		a.pluginTimelinePostMenu(row, plugin.CatalogCard{
+			ID:           it.ID,
+			WorkID:       it.ID,
+			AuthorID:     it.AuthorID,
+			AuthorHandle: it.AuthorHandle,
+		}, nil)
 	}
 	row.Children(func() {
 		itSquare := it.AuthorAvatarSquare || strings.EqualFold(strings.TrimSpace(it.AuthorVerified), "business")
@@ -2729,7 +2794,7 @@ func (a *app) pluginTimelineUserView(c *ui.Context, p *pluginApp, pg *pluginPage
 
 	a.pluginTimelineShell(c, p, prefix, &l.scroll, false,
 		func(_ float32) {
-			a.pluginTimelineBackHeader(c, p, prefix+"-head", name, sub, profVerified, true)
+			a.pluginTimelineBackHeader(c, p, prefix+"-head", name, sub, profVerified, true, nil)
 		},
 		func(centerW float32) {
 			s := p.uiScale()

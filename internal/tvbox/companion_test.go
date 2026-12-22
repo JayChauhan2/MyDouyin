@@ -668,7 +668,7 @@ func (m mirrorRewriteRT) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestStatusErrorReportsMirroredHost(t *testing.T) {
 	t.Parallel()
 	api := &http.Client{Transport: mirrorRewriteRT{rewriteHost: "github.com", status: http.StatusNotFound}}
-	_, _, err := roundTrip(context.Background(), api, http.MethodGet, "https://dl.imclawd.tech/mydouyin/tvbox-engine.json", nil, "", nil, DefaultUserAgent, 1<<20)
+	_, _, err := roundTrip(context.Background(), api, http.MethodGet, "https://mydouyin.pages.dev/mydouyin/tvbox-engine.json", nil, "", nil, DefaultUserAgent, 1<<20)
 	var se *statusError
 	if !errors.As(err, &se) {
 		t.Fatalf("expected *statusError, got %v", err)

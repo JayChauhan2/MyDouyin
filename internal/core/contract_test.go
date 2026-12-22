@@ -166,6 +166,24 @@ func contractFixtures() map[string]any {
 				{Kind: "tip", Text: "对方回复或关注你之前，只能发送一条文字消息", At: 1765764001000},
 			},
 		},
+		"douyinShareFriends": DouyinShareFriends{Friends: []DouyinShareFriend{
+			{ID: "sec-alice", UID: "1001", Name: "阿明", Nickname: "小明同学", Avatar: "http://127.0.0.1:43210/api/v1/image?source=douyin&url=a"},
+			{ID: "558899", Name: "家人群", Avatar: "http://127.0.0.1:43210/api/v1/image?source=douyin&url=g", Group: true},
+		}},
+		"douyinShareRequest": DouyinShareRequest{
+			VideoID:  "7345678901234567890",
+			TargetID: "sec-alice",
+			Name:     "阿明",
+			Avatar:   "https://p3.douyinpic.com/aweme-avatar/a1.jpg",
+			Group:    false,
+			Note:     "快看这个视频",
+		},
+		"douyinShareResult": DouyinShareResult{
+			OK:          true,
+			Unconfirmed: false,
+			NoteError:   "",
+			Message:     "",
+		},
 		"feedPage": FeedPage{
 			Hero: nil,
 			Shelves: []Shelf{

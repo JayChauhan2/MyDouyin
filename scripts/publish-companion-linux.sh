@@ -10,7 +10,7 @@ set -euo pipefail
 repo=${MYDOUYIN_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 bucket=${R2_BUCKET:-almago-releases}
 prefix=${R2_PREFIX:-mydouyin}
-public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
+public_url=${R2_PUBLIC_URL:-https://mydouyin.pages.dev/mydouyin}
 gh_repo=${GH_REPO:-margbug01/MyDouyin}
 
 version_override=""

@@ -41,8 +41,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,10 +57,10 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SearchSection
+import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.NEED_LOCAL_T3
-import dev.margbug.mydouyin.tv.ui.Cover
 import dev.margbug.mydouyin.tv.ui.ErrorPane
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
@@ -67,6 +69,7 @@ import dev.margbug.mydouyin.tv.ui.ModeGroup
 import dev.margbug.mydouyin.tv.ui.SearchSubmission
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.T3Diagnostics
+import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinRadius
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneCard
@@ -90,9 +93,218 @@ import dev.margbug.mydouyin.tv.ui.searchQueueFeedKey
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.valueOrNull
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
-private fun SearchSection.phoneRenderAsGrid(singleMode: Boolean): Boolean =
-    singleMode && kind != "user" && kind != "live"
+internal const val PHONE_SEARCH_USER_PREVIEW_LIMIT = 3
+internal const val PHONE_SEARCH_RESULT_TAB_BAR_TAG = "phone_search_result_tab_bar"
+
+internal enum class PhoneSearchResultTab(
+    val title: String,
+    val countUnit: String,
+    val testKey: String,
+) {
+    ALL("综合", "条", "all"),
+    VIDEO("视频", "条", "video"),
+    LIVE("直播", "场", "live"),
+    USER("用户", "位", "user"),
+}
+
+internal fun phoneSearchResultTabTag(tab: PhoneSearchResultTab): String =
+    "phone_search_result_tab_${tab.testKey}"
+
+internal fun phoneSearchUserRowTag(cardId: String): String =
+    "phone_search_user_row:$cardId"
+
+internal data class NormalizedPhoneSearchSection(
+    val kind: PhoneSearchResultTab,
+    val section: SearchSection,
+    val sourceSection: SearchSection,
+)
+
+internal data class DisplayedPhoneSearchSection(
+    val displaySection: SearchSection,
+    val sourceSection: SearchSection,
+    val kind: PhoneSearchResultTab,
+    val totalCount: Int,
+    val preferHorizontalRail: Boolean,
+    val switchToTab: PhoneSearchResultTab?,
+    val isPreviewCapped: Boolean,
+)
+
+internal fun SearchSection.resultTabKind(): PhoneSearchResultTab = when {
+    kind.equals("user", ignoreCase = true) || label == "用户" -> PhoneSearchResultTab.USER
+    kind.equals("live", ignoreCase = true) || label == "直播" -> PhoneSearchResultTab.LIVE
+    kind.equals("video", ignoreCase = true) || label == "视频" -> PhoneSearchResultTab.VIDEO
+    items.isNotEmpty() && items.all { it.isUserCard } -> PhoneSearchResultTab.USER
+    items.isNotEmpty() && items.all { it.isLive } -> PhoneSearchResultTab.LIVE
+    else -> PhoneSearchResultTab.VIDEO
+}
+
+/**
+ * Normalizes core sections into typed user / live / video buckets so user cards always render
+ * as compact full-width rows even when a source returns mixed items in a single section.
+ */
+internal fun normalizePhoneSearchSections(sections: List<SearchSection>): List<NormalizedPhoneSearchSection> {
+    val out = ArrayList<NormalizedPhoneSearchSection>(sections.size)
+    for (section in sections) {
+        val baseKind = section.resultTabKind()
+        if (baseKind == PhoneSearchResultTab.USER || baseKind == PhoneSearchResultTab.LIVE || section.items.isEmpty()) {
+            out += NormalizedPhoneSearchSection(kind = baseKind, section = section, sourceSection = section)
+            continue
+        }
+        val users = section.items.filter { it.isUserCard }
+        val lives = section.items.filter { !it.isUserCard && it.isLive }
+        val videos = section.items.filter { !it.isUserCard && !it.isLive }
+        if (users.isEmpty() && lives.isEmpty()) {
+            out += NormalizedPhoneSearchSection(kind = PhoneSearchResultTab.VIDEO, section = section, sourceSection = section)
+            continue
+        }
+        if (users.isNotEmpty()) {
+            out += NormalizedPhoneSearchSection(
+                kind = PhoneSearchResultTab.USER,
+                section = section.copy(
+                    kind = "${section.kind.ifEmpty { "mixed" }}-split-user",
+                    label = "用户",
+                    items = users,
+                    error = "",
+                    errorCode = "",
+                    nextCursor = "",
+                ),
+                sourceSection = section,
+            )
+        }
+        if (lives.isNotEmpty()) {
+            out += NormalizedPhoneSearchSection(
+                kind = PhoneSearchResultTab.LIVE,
+                section = section.copy(
+                    kind = "${section.kind.ifEmpty { "mixed" }}-split-live",
+                    label = "直播",
+                    items = lives,
+                    error = "",
+                    errorCode = "",
+                    nextCursor = "",
+                ),
+                sourceSection = section,
+            )
+        }
+        if (videos.isNotEmpty() || section.error.isNotEmpty()) {
+            out += NormalizedPhoneSearchSection(
+                kind = PhoneSearchResultTab.VIDEO,
+                section = section.copy(
+                    label = if (section.source == Mode.DOUYIN) "视频" else section.label,
+                    items = videos,
+                ),
+                sourceSection = section,
+            )
+        }
+    }
+    return out
+}
+
+internal fun availablePhoneSearchResultTabs(
+    submission: SearchSubmission?,
+    normalized: List<NormalizedPhoneSearchSection>,
+    aiActive: Boolean,
+): List<PhoneSearchResultTab> {
+    if (aiActive || submission == null || submission.mode == null) return emptyList()
+    if (submission.mode == Mode.DOUYIN) return PhoneSearchResultTab.entries
+    val kinds = normalized.mapTo(LinkedHashSet()) { it.kind }
+    if (kinds.size <= 1) return emptyList()
+    val ordered = listOf(
+        PhoneSearchResultTab.VIDEO,
+        PhoneSearchResultTab.LIVE,
+        PhoneSearchResultTab.USER,
+    ).filter { it in kinds }
+    return listOf(PhoneSearchResultTab.ALL) + ordered
+}
+
+internal fun buildDisplayedPhoneSearchSections(
+    normalized: List<NormalizedPhoneSearchSection>,
+    singleMode: Boolean,
+    hasTabs: Boolean,
+    activeTab: PhoneSearchResultTab,
+): List<DisplayedPhoneSearchSection> {
+    val filtered = if (activeTab == PhoneSearchResultTab.ALL) {
+        normalized
+    } else {
+        normalized.filter { it.kind == activeTab }
+    }
+    val hasAnyNonEmpty = filtered.any { it.section.items.isNotEmpty() }
+    val visible = if (activeTab == PhoneSearchResultTab.ALL && hasAnyNonEmpty) {
+        filtered.filter { it.section.items.isNotEmpty() || it.section.error.isNotEmpty() }
+    } else {
+        filtered
+    }
+    val hasNonUserInAll = activeTab == PhoneSearchResultTab.ALL &&
+        visible.any { it.kind != PhoneSearchResultTab.USER && it.section.items.isNotEmpty() }
+    val hasVideoInAll = activeTab == PhoneSearchResultTab.ALL &&
+        visible.any { it.kind == PhoneSearchResultTab.VIDEO && it.section.items.isNotEmpty() }
+
+    return visible.map { entry ->
+        val totalCount = entry.section.items.size
+        var displaySection = entry.section
+        var switchToTab: PhoneSearchResultTab? = null
+        var preferRail = false
+        var isPreviewCapped = false
+
+        if (activeTab == PhoneSearchResultTab.ALL &&
+            entry.kind == PhoneSearchResultTab.USER &&
+            hasNonUserInAll &&
+            totalCount > PHONE_SEARCH_USER_PREVIEW_LIMIT
+        ) {
+            displaySection = entry.section.copy(items = entry.section.items.take(PHONE_SEARCH_USER_PREVIEW_LIMIT))
+            isPreviewCapped = true
+            if (hasTabs) switchToTab = PhoneSearchResultTab.USER
+        } else if (activeTab == PhoneSearchResultTab.ALL &&
+            entry.kind == PhoneSearchResultTab.LIVE &&
+            hasVideoInAll &&
+            entry.section.items.isNotEmpty()
+        ) {
+            preferRail = true
+            if (hasTabs) switchToTab = PhoneSearchResultTab.LIVE
+        } else if (!singleMode) {
+            preferRail = entry.kind != PhoneSearchResultTab.USER
+        }
+
+        DisplayedPhoneSearchSection(
+            displaySection = displaySection,
+            sourceSection = entry.sourceSection,
+            kind = entry.kind,
+            totalCount = totalCount,
+            preferHorizontalRail = preferRail,
+            switchToTab = switchToTab,
+            isPreviewCapped = isPreviewCapped,
+        )
+    }
+}
+
+internal fun phoneSearchUserStats(card: MediaCard): String {
+    val subtitle = card.subtitle.trim()
+    if (subtitle.isNotEmpty()) return subtitle
+    val parts = ArrayList<String>(2)
+    val followers = card.extra["followers"]?.jsonPrimitive?.longOrNull
+    if (followers != null && followers > 0L) {
+        parts += "${compactCount(followers)}粉丝"
+    }
+    val works = card.extra["works"]?.jsonPrimitive?.longOrNull
+    if (works != null && works > 0L) {
+        parts += "${works}作品"
+    }
+    if (parts.isEmpty()) {
+        val handle = card.extra["handle"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (handle.isNotEmpty()) parts += "抖音号 $handle"
+    }
+    return parts.joinToString(" · ")
+}
+
+internal fun phoneSearchUserBio(card: MediaCard, excluding: String): String {
+    val raw = card.extra["signature"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+    if (raw.isEmpty()) return ""
+    val singleLine = raw.replace("\r\n", " ").replace("\n", " ")
+    return if (singleLine == excluding) "" else singleLine
+}
 
 @Composable
 internal fun PhoneSearchScreen(vm: AppViewModel) {
@@ -112,6 +324,32 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
     val aiCapable = locked != null && lockedInfo?.capabilities?.any { it.equals("ai_search", ignoreCase = true) } == true
     var aiMode by rememberSaveable(locked?.id) { mutableStateOf(false) }
     val aiActive = aiCapable && aiMode
+    val submission = state.submission
+    val ready = submission?.load?.valueOrNull
+    val singleMode = submission?.mode != null
+    val normalizedSections = remember(ready) {
+        ready?.sections?.let(::normalizePhoneSearchSections).orEmpty()
+    }
+    val availableResultTabs = remember(submission?.mode, submission?.query, normalizedSections, aiActive) {
+        availablePhoneSearchResultTabs(submission, normalizedSections, aiActive)
+    }
+    var selectedResultTab by rememberSaveable(submission?.query, submission?.mode?.id, locked?.id) {
+        mutableStateOf(PhoneSearchResultTab.ALL)
+    }
+    val effectiveResultTab = if (selectedResultTab in availableResultTabs) {
+        selectedResultTab
+    } else {
+        PhoneSearchResultTab.ALL
+    }
+    val displayedSections = remember(normalizedSections, singleMode, availableResultTabs, effectiveResultTab) {
+        buildDisplayedPhoneSearchSections(
+            normalized = normalizedSections,
+            singleMode = singleMode,
+            hasTabs = availableResultTabs.isNotEmpty(),
+            activeTab = effectiveResultTab,
+        )
+    }
+
     var menu by remember { mutableStateOf<CardMenuTarget?>(null) }
     val hotModes = remember(visibleModes) { HotSearchModes.filter { it in visibleModes } }
     val hotByMode = remember { mutableStateMapOf<Mode, List<String>>() }
@@ -128,6 +366,7 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
     fun submit(word: String, allSources: Boolean = locked == null) {
         val trimmed = word.trim()
         if (trimmed.isEmpty()) return
+        selectedResultTab = PhoneSearchResultTab.ALL
         if (trimmed != state.text) vm.setSearchText(trimmed)
         if (aiActive) vm.aiSearch(locked, trimmed) else vm.submitSearch(trimmed, allSources = allSources)
         keyboard?.hide()
@@ -234,7 +473,9 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                 state = chipRowState,
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 10.dp),
+                modifier = Modifier
+                    .padding(bottom = if (availableResultTabs.isEmpty() && !aiCapable) 10.dp else 0.dp)
+                    .testTag("phone_search_scope_row"),
             ) {
                 item(key = "scope-all") {
                     PhoneChip(
@@ -248,6 +489,7 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                                     (state.submission?.mode == null && state.submission?.query == query)
                                 )
                             if (!alreadyGlobal) {
+                                selectedResultTab = PhoneSearchResultTab.ALL
                                 vm.openGlobalSearch()
                                 if (query.isNotEmpty()) {
                                     if (vm.search.text != query) vm.setSearchText(query)
@@ -268,6 +510,7 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                         accent = chipAccent,
                         onClick = {
                             if (locked != m) {
+                                selectedResultTab = PhoneSearchResultTab.ALL
                                 val prevQuery = state.text.trim().ifEmpty { state.submission?.query.orEmpty() }
                                 val hadSubmission = state.submission != null
                                 vm.openModeSearch(m)
@@ -285,12 +528,22 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                 }
             }
 
+            if (availableResultTabs.isNotEmpty()) {
+                PhoneSearchResultTabBar(
+                    tabs = availableResultTabs,
+                    selected = effectiveResultTab,
+                    accent = activeAccent,
+                    onSelect = { selectedResultTab = it },
+                )
+            }
+
             if (aiCapable) {
                 PhoneSegmentedControl(
                     items = listOf(false, true),
                     selected = aiMode,
                     label = { if (it) "AI 找片" else "搜索" },
                     onSelect = {
+                        selectedResultTab = PhoneSearchResultTab.ALL
                         aiMode = it
                         if (!it) vm.clearAiSearch()
                     },
@@ -308,18 +561,26 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
         ) {
             val availableWidth = maxWidth
             val listState = rememberLazyListState()
-            val submission = state.submission
-            val ready = submission?.load?.valueOrNull
-            val primaryGridSection = remember(submission?.mode, ready) {
-                if (submission?.mode == null) null
-                else ready?.sections?.lastOrNull { it.phoneRenderAsGrid(singleMode = true) && it.nextCursor.isNotEmpty() }
+            LaunchedEffect(effectiveResultTab) {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    listState.scrollToItem(0)
+                }
             }
-            if (primaryGridSection != null) {
+            val primaryLoadMoreSection = remember(submission?.mode, displayedSections) {
+                if (submission?.mode == null) null
+                else displayedSections.lastOrNull { displayed ->
+                    !displayed.preferHorizontalRail &&
+                        !displayed.isPreviewCapped &&
+                        displayed.displaySection.error.isEmpty() &&
+                        displayed.sourceSection.nextCursor.isNotEmpty()
+                }?.sourceSection
+            }
+            if (primaryLoadMoreSection != null) {
                 LaunchedEffect(
                     listState,
-                    primaryGridSection.sectionKey,
-                    primaryGridSection.nextCursor,
-                    primaryGridSection.items.size,
+                    primaryLoadMoreSection.sectionKey,
+                    primaryLoadMoreSection.nextCursor,
+                    primaryLoadMoreSection.items.size,
                 ) {
                     snapshotFlow {
                         val layout = listState.layoutInfo
@@ -327,7 +588,7 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                         val last = layout.visibleItemsInfo.lastOrNull()?.index
                         last != null && total > 0 && last >= total - 3
                     }.collect { nearEnd ->
-                        if (nearEnd) vm.loadMoreSearch(primaryGridSection)
+                        if (nearEnd) vm.loadMoreSearch(primaryLoadMoreSection)
                     }
                 }
             }
@@ -457,8 +718,12 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                             vm = vm,
                             submission = submission,
                             result = result.value,
+                            displayedSections = displayedSections,
+                            activeTab = effectiveResultTab,
                             availableWidth = availableWidth,
-                        ) { menu = it }
+                            onSelectResultTab = { selectedResultTab = it },
+                            onLongPress = { menu = it },
+                        )
                     }
                 }
             }
@@ -683,18 +948,75 @@ private fun SuggestionsSection(
     }
 }
 
+@Composable
+private fun PhoneSearchResultTabBar(
+    tabs: List<PhoneSearchResultTab>,
+    selected: PhoneSearchResultTab,
+    accent: Color,
+    onSelect: (PhoneSearchResultTab) -> Unit,
+) {
+    val tokens = MyDouyinColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .padding(horizontal = 8.dp)
+            .testTag(PHONE_SEARCH_RESULT_TAB_BAR_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { tab ->
+            val isSelected = tab == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .testTag(phoneSearchResultTabTag(tab))
+                    .semantics {
+                        this.selected = isSelected
+                        contentDescription = tab.title
+                    }
+                    .clickable(role = Role.Tab) { onSelect(tab) },
+                contentAlignment = Alignment.Center,
+            ) {
+                PhoneText(
+                    text = tab.title,
+                    style = PhoneTypography.label.copy(
+                        fontSize = 14.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (isSelected) tokens.textPrimary else tokens.textSecondary,
+                    maxLines = 1,
+                )
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .width(24.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(1.5.dp))
+                            .background(accent),
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun LazyListScope.phoneSearchResultItems(
     vm: AppViewModel,
     submission: SearchSubmission,
     result: SearchResponse,
+    displayedSections: List<DisplayedPhoneSearchSection>,
+    activeTab: PhoneSearchResultTab,
     availableWidth: Dp,
+    onSelectResultTab: (PhoneSearchResultTab) -> Unit,
     onLongPress: (CardMenuTarget) -> Unit,
 ) {
     val scope = submission.mode?.let { vm.modeInfo(it).label } ?: "全部平台"
     val singleMode = submission.mode != null
     val hongguo = submission.mode == Mode.HONGGUO
-    val totalCount = result.sections.sumOf { it.items.size }
-    val hasMoreAny = result.sections.any { it.nextCursor.isNotEmpty() }
+    val totalCount = displayedSections.sumOf { it.totalCount }
+    val hasMoreAny = displayedSections.any { it.sourceSection.nextCursor.isNotEmpty() }
     val contentWidth = (availableWidth - 32.dp).coerceAtLeast(240.dp)
 
     item(key = "phone-search-header") {
@@ -704,7 +1026,7 @@ private fun LazyListScope.phoneSearchResultItems(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PhoneText(
-                "「${submission.query}」· $scope · $totalCount${if (hasMoreAny) "+" else ""} 条结果",
+                "「${submission.query}」· $scope · $totalCount${if (hasMoreAny) "+" else ""} ${activeTab.countUnit}结果",
                 Modifier.weight(1f),
                 style = PhoneTypography.label,
                 color = MyDouyinColors.current.textSecondary,
@@ -719,32 +1041,56 @@ private fun LazyListScope.phoneSearchResultItems(
         return
     }
 
-    result.sections.forEach { section ->
+    if (activeTab != PhoneSearchResultTab.ALL &&
+        displayedSections.all { it.displaySection.items.isEmpty() && it.displaySection.error.isEmpty() }
+    ) {
+        item(key = "phone-search-tab-empty:${activeTab.testKey}") {
+            StatusMessage("没有找到「${submission.query}」相关${activeTab.title}")
+        }
+        return
+    }
+
+    displayedSections.forEach { displayed ->
+        val section = displayed.displaySection
+        val sourceSection = displayed.sourceSection
         val secKey = section.sectionKey
-        val loadingMore = secKey in submission.loadingMoreKeys
-        val qKey = searchQueueFeedKey(submission.query, secKey)
+        val ownsCursor = section.sectionKey == sourceSection.sectionKey
+        val loadingMore = ownsCursor && sourceSection.sectionKey in submission.loadingMoreKeys
+        val qKey = searchQueueFeedKey(submission.query, sourceSection.sectionKey)
         val style = phoneCardStyleFor(section.source, vm.hongguoList, section.items.firstOrNull())
         val open: (MediaCard) -> Unit = { vm.openCard(it, section.items, qKey) }
         val longPress: (MediaCard) -> Unit = { onLongPress(CardMenuTarget(it, section.items, qKey)) }
         // In the 全部 overview a list-style platform shows its first few rows; 查看全部 narrows the search to it.
-        val preview = !singleMode && style.isRow && section.kind != "user"
+        val preview = !singleMode && style.isRow && displayed.kind != PhoneSearchResultTab.USER
+
+        val headerActionLabel = when {
+            displayed.switchToTab == PhoneSearchResultTab.USER -> "查看全部 ${displayed.totalCount} 位"
+            displayed.switchToTab != null -> "查看全部"
+            !singleMode && section.items.isNotEmpty() -> "查看全部"
+            else -> null
+        }
 
         item(key = "phone-sec-title:$secKey") {
-            val countSuffix = if (section.nextCursor.isNotEmpty()) "+" else ""
+            val countSuffix = if (ownsCursor && sourceSection.nextCursor.isNotEmpty()) "+" else ""
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PhoneSectionHeader(
-                    "${section.label} · ${section.items.size}$countSuffix",
+                    "${section.label} · ${displayed.totalCount}$countSuffix",
                     leading = {
                         ModeIcon(
                             section.source, vm.modeInfo(section.source), vm.client?.endpoint?.apiBaseUrl,
                             Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
                         )
                     },
-                    actionLabel = if (!singleMode && section.items.isNotEmpty()) "查看全部" else null,
+                    actionLabel = headerActionLabel,
                     onAction = {
-                        vm.openModeSearch(section.source)
-                        vm.setSearchText(submission.query)
-                        vm.submitSearch(submission.query, allSources = false)
+                        val nextTab = displayed.switchToTab
+                        if (nextTab != null) {
+                            onSelectResultTab(nextTab)
+                        } else if (!singleMode) {
+                            vm.openModeSearch(section.source)
+                            vm.setSearchText(submission.query)
+                            vm.submitSearch(submission.query, allSources = false)
+                        }
                     },
                 )
                 if (section.source == Mode.TVBOX && vm.settings.tvboxLocalT3) {
@@ -757,34 +1103,57 @@ private fun LazyListScope.phoneSearchResultItems(
             section.items.isEmpty() -> if (singleMode && section.error.isEmpty()) item(key = "phone-sec-empty:$secKey") {
                 PhoneText("没有找到相关结果", Modifier.padding(horizontal = 16.dp), style = PhoneTypography.caption, color = MyDouyinColors.current.textSecondary)
             }
-            section.kind == "user" -> item(key = "phone-sec-users:$secKey") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
-                    itemsIndexed(section.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { _, card ->
-                        PhoneUserCardView(card = card, onClick = { vm.openCard(card, section.items) })
+            displayed.kind == PhoneSearchResultTab.USER -> {
+                itemsIndexed(section.items, key = { i, c -> "phone-sec-user:$secKey:${c.source.id}:${c.id}:$i" }) { _, card ->
+                    val accent = modeAccentFor(card.source, vm.modeInfo(card.source), MyDouyinColors.current.isDark)
+                    PhoneSearchUserRow(
+                        card = card,
+                        accent = accent,
+                        onClick = { vm.openCard(card, sourceSection.items) },
+                    )
+                }
+                if (singleMode && !displayed.isPreviewCapped && ownsCursor && section.error.isEmpty() && (sourceSection.nextCursor.isNotEmpty() || loadingMore)) {
+                    item(key = "phone-sec-more:$secKey") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                            if (loadingMore) {
+                                PhoneText("正在加载更多…", style = PhoneTypography.meta, color = MyDouyinColors.current.textSecondary)
+                            } else {
+                                PhoneSecondaryButton(label = "加载更多", onClick = { vm.loadMoreSearch(sourceSection) }, height = 36.dp)
+                            }
+                        }
                     }
                 }
             }
             preview -> phoneCardRows(vm, "phone-sec-preview:$secKey", style, section.items.take(3), 1, open, onLongClick = longPress)
-            section.phoneRenderAsGrid(singleMode) -> {
+            singleMode && !displayed.preferHorizontalRail -> {
                 phoneCardRows(vm, "phone-sec-grid:$secKey", style, section.items, phoneGridColumns(style, contentWidth), open, onLongClick = longPress)
-                if (section.error.isEmpty() && (section.nextCursor.isNotEmpty() || loadingMore)) item(key = "phone-sec-more:$secKey") {
+                if (ownsCursor && section.error.isEmpty() && (sourceSection.nextCursor.isNotEmpty() || loadingMore)) item(key = "phone-sec-more:$secKey") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                         if (loadingMore) {
                             PhoneText("正在加载更多…", style = PhoneTypography.meta, color = MyDouyinColors.current.textSecondary)
                         } else {
-                            PhoneSecondaryButton(label = "加载更多", onClick = { vm.loadMoreSearch(section) }, height = 36.dp)
+                            PhoneSecondaryButton(label = "加载更多", onClick = { vm.loadMoreSearch(sourceSection) }, height = 36.dp)
                         }
                     }
                 }
             }
             else -> item(key = "phone-sec-row:$secKey") {
-                PhoneSearchHorizontalRow(vm, section, style.inRail(), loadingMore, open, longPress)
+                PhoneSearchHorizontalRow(
+                    vm = vm,
+                    section = section,
+                    sourceSection = sourceSection,
+                    allowLoadMore = ownsCursor && displayed.switchToTab == null,
+                    style = style.inRail(),
+                    loadingMore = loadingMore,
+                    open = open,
+                    longPress = longPress,
+                )
             }
         }
 
         if (section.error.isNotEmpty()) {
             item(key = "phone-sec-err:$secKey") {
-                PhoneSectionErrorCard(vm = vm, submission = submission, section = section, loadingMore = loadingMore)
+                PhoneSectionErrorCard(vm = vm, submission = submission, section = sourceSection, loadingMore = loadingMore)
             }
         }
     }
@@ -794,18 +1163,20 @@ private fun LazyListScope.phoneSearchResultItems(
 private fun PhoneSearchHorizontalRow(
     vm: AppViewModel,
     section: SearchSection,
+    sourceSection: SearchSection,
+    allowLoadMore: Boolean,
     style: PhoneCardStyle,
     loadingMore: Boolean,
     open: (MediaCard) -> Unit,
     longPress: (MediaCard) -> Unit,
 ) {
     val rowState = rememberLazyListState()
-    if (section.nextCursor.isNotEmpty()) {
-        LaunchedEffect(rowState, section.sectionKey, section.nextCursor, section.items.size) {
+    if (allowLoadMore && sourceSection.nextCursor.isNotEmpty()) {
+        LaunchedEffect(rowState, sourceSection.sectionKey, sourceSection.nextCursor, section.items.size) {
             snapshotFlow {
                 nearRowEnd(rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, section.items.size)
             }.collect { nearEnd ->
-                if (nearEnd) vm.loadMoreSearch(section)
+                if (nearEnd) vm.loadMoreSearch(sourceSection)
             }
         }
     }
@@ -816,25 +1187,21 @@ private fun PhoneSearchHorizontalRow(
         verticalAlignment = Alignment.Top,
     ) {
         itemsIndexed(section.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { _, card ->
-            if (card.isUserCard) {
-                PhoneUserCardView(card = card, onClick = { vm.openCard(card, section.items) })
-            } else {
-                PhoneEditorialCard(
-                    vm, style, card,
-                    onClick = { open(card) },
-                    onLongClick = { longPress(card) },
-                    modifier = Modifier.width(style.railWidth),
-                    list = section.items,
-                )
-            }
+            PhoneEditorialCard(
+                vm, style, card,
+                onClick = { open(card) },
+                onLongClick = { longPress(card) },
+                modifier = Modifier.width(style.railWidth),
+                list = section.items,
+            )
         }
-        if (section.error.isEmpty() && (section.nextCursor.isNotEmpty() || loadingMore)) {
+        if (allowLoadMore && section.error.isEmpty() && (sourceSection.nextCursor.isNotEmpty() || loadingMore)) {
             item(key = "phone-row-more:${section.sectionKey}") {
                 Box(Modifier.padding(top = 42.dp, end = 6.dp), contentAlignment = Alignment.Center) {
                     if (loadingMore) {
                         PhoneText("加载中…", style = PhoneTypography.meta, color = MyDouyinColors.current.textSecondary)
                     } else {
-                        PhoneSecondaryButton(label = "更多", onClick = { vm.loadMoreSearch(section) }, height = 34.dp)
+                        PhoneSecondaryButton(label = "更多", onClick = { vm.loadMoreSearch(sourceSection) }, height = 34.dp)
                     }
                 }
             }
@@ -883,41 +1250,65 @@ private fun LazyListScope.phoneAiSearchItems(
     }
 }
 
+/**
+ * Compact full-width vertical list row for user/creator search results (iOS `SearchUserRowCell`),
+ * rendering circular avatar, live badge/ring when live, nickname, stats/subtitle, optional bio,
+ * and disclosure chevron to open the creator profile.
+ */
 @Composable
-private fun PhoneUserCardView(
+internal fun PhoneSearchUserRow(
     card: MediaCard,
+    accent: Color,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = MyDouyinColors.current
-    val coverUrl = LocalCoverUrl.current(card)
+    val displayName = card.title.ifBlank { card.author }
+    val avatarUrl = LocalCoverUrl.current(card).ifEmpty { card.authorAvatarUrl }
+    val liveBadge = card.badge.trim().ifEmpty { if (card.isLive) "直播中" else "" }
+    val isLiveUser = card.isLive || liveBadge.isNotEmpty()
+    val stats = remember(card) { phoneSearchUserStats(card) }
+    val bio = remember(card, stats) { phoneSearchUserBio(card, excluding = stats) }
+
     PhoneCard(
-        modifier = Modifier.width(172.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag(phoneSearchUserRowTag(card.id)),
         shape = RoundedCornerShape(MyDouyinRadius.card),
         onClick = onClick,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.size(44.dp)) {
-                Cover(
-                    url = coverUrl,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape),
+            Box(
+                modifier = Modifier.size(50.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AvatarBadgeView(
+                    name = displayName,
+                    url = avatarUrl,
+                    size = 46.dp,
+                    live = isLiveUser,
+                    ringColor = accent,
                 )
-                if (card.badge.isNotEmpty()) {
+                if (liveBadge.isNotEmpty()) {
                     Text(
-                        text = card.badge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                        text = liveBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
                         color = Color.White,
                         maxLines = 1,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .background(tokens.danger, RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(tokens.danger)
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
@@ -927,25 +1318,40 @@ private fun PhoneUserCardView(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = card.title,
+                    text = displayName,
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = tokens.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (card.subtitle.isNotEmpty()) {
+                if (stats.isNotEmpty()) {
                     Text(
-                        text = card.subtitle,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        text = stats,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
                         color = tokens.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (bio.isNotEmpty()) {
+                    Text(
+                        text = bio,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = tokens.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            PhoneIcon(
+                icon = PhoneIcons.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = tokens.textTertiary,
+            )
         }
     }
 }

@@ -89,10 +89,10 @@ func TestHGWatchedSummaryMultiSeasonAlbumParity1277(t *testing.T) {
 	tt.Frame()
 
 	// While s2 is unfinished, BOTH 我的追剧 and 最近观看 fold s1+s2 by AlbumID
-	// and agree on 0 completed (not 1 in one tab and 0 in the other).
-	hgShows(t, tt, []string{"已看完 (0)", "已看完：0 部，共 0 集"}, nil)
+	// and still count finished s1 (1 season, 30 episodes) consistently (#1315).
+	hgShows(t, tt, []string{"已看完 (1)", "已看完：1 部，共 30 集"}, nil)
 	hgClick(t, tt, "最近观看 (2)")
-	hgShows(t, tt, []string{"已看完 (0)", "已看完：0 部，共 0 集"}, nil)
+	hgShows(t, tt, []string{"已看完 (1)", "已看完：1 部，共 30 集"}, nil)
 
 	// Once s2 finishes, both tabs agree on 2 completed seasons and 70 total episodes.
 	h.auth.setCloudHistory([]hg.CloudProgress{

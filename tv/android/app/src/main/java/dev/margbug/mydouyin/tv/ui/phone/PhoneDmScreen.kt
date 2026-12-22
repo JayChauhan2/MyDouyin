@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -218,6 +219,10 @@ private fun DmThreadView(vm: AppViewModel, t: DmThreadUi) {
                 }
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = messages.lastIndex)
                 LaunchedEffect(messages.size) { list.scrollToItem(messages.lastIndex) }
+                val shareCards = remember(messages) {
+                    val seen = HashSet<String>()
+                    messages.mapNotNull { msg -> msg.share?.takeIf { it.id.isNotBlank() && seen.add(it.id) } }
+                }
                 val now = System.currentTimeMillis()
                 LazyColumn(
                     Modifier.fillMaxSize(),
@@ -236,7 +241,9 @@ private fun DmThreadView(vm: AppViewModel, t: DmThreadUi) {
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             )
                         }
-                        DmBubble(m) { m.share?.let { card -> vm.openCard(card) } }
+                        DmBubble(m) {
+                            m.share?.let { card -> vm.openDmVideo(card, shareCards.ifEmpty { listOf(card) }) }
+                        }
                     }
                 }
             }

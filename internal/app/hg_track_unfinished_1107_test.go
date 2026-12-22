@@ -59,7 +59,7 @@ func TestHGTrackUnfinishedListsSeasonsLeft1107(t *testing.T) {
 			}
 
 			click("最近观看 (4)")
-			shows([]string{"全部 (4)", "未看完 (1)", "已看完 (1)"}, nil)
+			shows([]string{"全部 (4)", "未看完 (1)", "已看完 (3)"}, nil)
 			click("未看完 (1)")
 			click("展开 1 季")
 			shows([]string{"三季剧第3季"}, []string{"三季剧第1季", "三季剧第2季", "单季看完"})

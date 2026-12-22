@@ -1487,6 +1487,7 @@ func (a *app) browserMountLiveTab(t *browserTab) {
 	prevMode := a.mode
 	a.browserEnsureTabSession(t)
 	a.browserInstallTabPointers(t)
+	a.syncThemeSource()
 	if t.mode == modeLive && t.ml != nil {
 		t.ml.modeSuspended = false
 	}
@@ -1516,6 +1517,7 @@ func (a *app) browserMountTab(t *browserTab, returning bool) {
 	prevMode := a.mode
 	a.browserEnsureTabSession(t)
 	a.browserInstallTabPointers(t)
+	a.syncThemeSource()
 	if t.mode == modeLive && t.ml != nil {
 		t.ml.modeSuspended = false
 	}

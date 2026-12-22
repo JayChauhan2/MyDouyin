@@ -239,15 +239,16 @@ type ChapterMeta struct {
 
 // Directory holds the parsed table of contents for a book.
 type Directory struct {
-	BookID      string        `json:"book_id"`
-	SourceID    string        `json:"source_id,omitempty"`
-	AllItemIDs  []string      `json:"all_item_ids,omitempty"`
-	VolumeNames []string      `json:"volume_names,omitempty"`
-	Volumes     []Volume      `json:"volumes,omitempty"`
-	Chapters    []ChapterMeta `json:"chapters"`
-	FetchedAt   time.Time     `json:"fetched_at,omitempty"`
-	Cached      bool          `json:"cached,omitempty"`
-	SourceName  string        `json:"source_name,omitempty"`
+	BookID         string        `json:"book_id"`
+	SourceID       string        `json:"source_id,omitempty"`
+	CreationStatus string        `json:"creation_status,omitempty"`
+	AllItemIDs     []string      `json:"all_item_ids,omitempty"`
+	VolumeNames    []string      `json:"volume_names,omitempty"`
+	Volumes        []Volume      `json:"volumes,omitempty"`
+	Chapters       []ChapterMeta `json:"chapters"`
+	FetchedAt      time.Time     `json:"fetched_at,omitempty"`
+	Cached         bool          `json:"cached,omitempty"`
+	SourceName     string        `json:"source_name,omitempty"`
 }
 
 // ChapterContent holds sanitized plain-text paragraphs for a single chapter.

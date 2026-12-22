@@ -330,10 +330,24 @@ func pluginWebCookiesReady(pluginID, domain, cookieStr, initialCookieStr string,
 		}
 		return zc0, true
 	}
+	if domain == "xiaohongshu.com" || strings.EqualFold(strings.TrimSpace(pluginID), "xhs") {
+		ws := strings.TrimSpace(vals["web_session"])
+		if ws == "" {
+			return "", false
+		}
+		return ws + "|" + strings.TrimSpace(vals["web_session_sec"]) + "|" + strings.TrimSpace(vals["id_token"]), true
+	}
 	if !initialSeen || cookieStr == initialCookieStr {
 		return "", false
 	}
 	return cookieStr, true
+}
+
+func pluginQRFallbackToWeb(msg string) bool {
+	return strings.Contains(msg, "40352") ||
+		strings.Contains(msg, "风控") ||
+		strings.Contains(msg, "安全验证") ||
+		strings.Contains(msg, "人机验证")
 }
 
 func (a *app) pluginStartWebQR(p *pluginApp) {
@@ -519,6 +533,16 @@ func (a *app) pluginStartWebCookieWatcher(
 			if ierr := inst.ImportCookie(cookieStr); ierr != nil {
 				lastFailedSig = sig
 				errStr := ierr.Error()
+				// XHS sets a guest web_session immediately on page load; ignore guest-state
+				// rejections quietly so the user isn't shown a red error before scanning.
+				if strings.Contains(errStr, "访客") {
+					post(func() {
+						p.qr.webBusy = false
+						p.qr.webStatus = "请使用手机扫码或完成登录，成功后将自动导入"
+						p.qr.webErr = ""
+					})
+					continue
+				}
 				post(func() {
 					p.qr.webBusy = false
 					p.qr.webStatus = "登录凭证验证未通过，请重新扫码登录"
@@ -585,6 +609,10 @@ func (a *app) pluginStartQR(p *pluginApp) {
 			}
 			p.qr.loading = false
 			if err != nil || bmp == nil {
+				if err != nil && a.pluginCanWebQR(p) && pluginQRFallbackToWeb(err.Error()) {
+					a.pluginSetAuthMode(p, pluginAuthModeWeb)
+					return
+				}
 				p.qr.status = qrFailed
 				p.qr.msg = "获取二维码失败，请刷新重试"
 				if err != nil {
@@ -641,8 +669,7 @@ func (a *app) pluginStartQR(p *pluginApp) {
 				if !live() {
 					return
 				}
-				if res.Status == qrFailed && a.pluginCanWebQR(p) &&
-					(strings.Contains(res.Message, "40352") || strings.Contains(res.Message, "风控")) {
+				if res.Status == qrFailed && a.pluginCanWebQR(p) && pluginQRFallbackToWeb(res.Message) {
 					a.pluginSetAuthMode(p, pluginAuthModeWeb)
 					return
 				}

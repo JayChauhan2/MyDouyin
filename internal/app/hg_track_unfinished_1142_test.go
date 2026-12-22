@@ -71,7 +71,7 @@ func TestHGTrackUnfinishedCardSpeaksForSeasonLeft1142(t *testing.T) {
 			// Season 1 watched last, through; season 5 part way before it.
 			a, tt, _ := hgFanrenEnv(t, waterfall, [5]int{20, 20, 20, 20, 3}, [5]int{9, 1, 2, 3, 4})
 			hgClick(t, tt, "最近观看 (5)")
-			hgShows(t, tt, []string{"全部 (5)", "未看完 (1)", "已看完 (0)", "第1季 · 已看完"}, nil)
+			hgShows(t, tt, []string{"全部 (5)", "未看完 (1)", "已看完 (4)", "第1季 · 已看完"}, nil)
 
 			hgClick(t, tt, "未看完 (1)")
 			hgShows(t, tt, []string{"第5季 · 看到第 3 集", "共 5 季"}, []string{"已看完 ·", "第1季 · 已看完"})
@@ -126,7 +126,7 @@ func TestHGTrackUnfinishedListsOnlyFollowedSeasonsLeft1146(t *testing.T) {
 	a.hg.trackRev++
 	tt.Frame()
 	hgClick(t, tt, "我的追剧 (4)")
-	hgShows(t, tt, []string{"全部 (4)", "未看完 (2)", "已看完 (0)"}, nil)
+	hgShows(t, tt, []string{"全部 (4)", "未看完 (2)", "已看完 (2)"}, nil)
 	hgClick(t, tt, "未看完 (2)")
 	hgShows(t, tt, []string{"共 4 季", "第3季 · 看到第 5 集"}, []string{"· 已看完"})
 	hgClick(t, tt, "展开 2 季")

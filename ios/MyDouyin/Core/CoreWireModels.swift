@@ -142,8 +142,7 @@ struct CoreErrorAction: RawRepresentable, WireDefaultable, Sendable, Expressible
 
 // MARK: - Errors (internal/core/errors.go)
 
-/// A read Douyin held back for its verification: show `pageUrl`, fetch `probeUrl` from it until the answer
-/// is no longer held back, then POST /api/v1/auth/{mode}/verified and retry.
+/// A read the platform held back for its verification (internal/core/errors.go VerifyChallenge).
 struct CoreVerifyChallenge: Codable, Sendable, Hashable {
     @Lenient var pageUrl: String = ""
     @Lenient var probeUrl: String = ""
@@ -730,6 +729,8 @@ struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var locked: Bool = false
     @Lenient var notice: String = ""
     @Lenient var images: [CoreReadImage] = []
+    /// "已完结" or "连载中" when the source reports it; empty when unknown (#1319).
+    @Lenient var bookStatus: String = ""
 }
 
 struct CoreReadProgress: Codable, Sendable, Hashable {
@@ -1361,6 +1362,37 @@ struct CoreWebEvalParams: Codable, Sendable, Hashable {
 struct CoreWebEvalResult: Codable, Sendable, Hashable {
     var value: String
     var cookies: [CoreCookie]
+}
+
+// MARK: - Douyin share to friends (internal/core/mode_douyin_dm.go)
+
+struct CoreDouyinShareFriend: Codable, Sendable, Hashable {
+    var id: String
+    @Lenient var uid: String = ""
+    @Lenient var name: String = ""
+    @Lenient var nickname: String = ""
+    @Lenient var avatar: String = ""
+    @Lenient var group: Bool = false
+}
+
+struct CoreDouyinShareFriendsResponse: Codable, Sendable, Hashable {
+    @Lenient var friends: [CoreDouyinShareFriend] = []
+}
+
+struct CoreDouyinShareRequest: Codable, Sendable, Hashable {
+    var videoId: String
+    var targetId: String
+    var name: String
+    @Lenient var avatar: String = ""
+    @Lenient var group: Bool = false
+    @Lenient var note: String = ""
+}
+
+struct CoreDouyinShareResult: Codable, Sendable, Hashable {
+    @Lenient var ok: Bool = false
+    @Lenient var unconfirmed: Bool = false
+    @Lenient var noteError: String = ""
+    @Lenient var message: String = ""
 }
 
 // MARK: - Coding

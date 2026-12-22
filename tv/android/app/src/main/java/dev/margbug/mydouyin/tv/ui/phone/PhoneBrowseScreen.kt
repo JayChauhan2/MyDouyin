@@ -309,7 +309,7 @@ internal fun PhoneBrowseScreen(
 }
 
 /** Swiping across the content steps to the neighbouring channel; rails and the banner keep their own swipes. */
-private fun Modifier.channelSwipe(vm: AppViewModel, enabled: Boolean): Modifier = if (!enabled) this else pointerInput(vm.mode, vm.channelId) {
+internal fun Modifier.channelSwipe(vm: AppViewModel, enabled: Boolean): Modifier = if (!enabled) this else pointerInput(vm.mode, vm.channelId) {
     val threshold = 72.dp.toPx()
     var total = 0f
     detectHorizontalDragGestures(
@@ -637,7 +637,7 @@ private fun PhoneTvboxLive(vm: AppViewModel) {
  * in the shell header; the tablet sidebar's 搜索 searches every platform).
  */
 @Composable
-private fun TabletChannelStrip(vm: AppViewModel) {
+internal fun TabletChannelStrip(vm: AppViewModel) {
     val channels = vm.channels.valueOrNull.orEmpty()
     val tokens = MyDouyinColors.current
     val accent = LocalAccent.current
@@ -782,7 +782,11 @@ internal fun phoneCardActionsFor(
 }
 
 internal fun phoneCardActionLabel(action: PhoneCardAction, card: MediaCard, collected: Boolean): String = when (action) {
-    PhoneCardAction.PLAY -> if (card.source == Mode.FANQIE) "立即阅读" else "立即播放"
+    PhoneCardAction.PLAY -> when {
+        card.source == Mode.FANQIE -> "立即阅读"
+        dev.margbug.mydouyin.tv.ui.isFeedLayoutMode(card.source) -> "阅读全文"
+        else -> "立即播放"
+    }
     PhoneCardAction.DETAIL -> "查看详情"
     PhoneCardAction.COLLECT -> when (card.source) {
         Mode.FANQIE -> if (collected) "移出书架" else "加入书架"

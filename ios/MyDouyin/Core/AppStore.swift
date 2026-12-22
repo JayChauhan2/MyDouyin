@@ -1430,18 +1430,21 @@ final class AppStore {
         await refreshModeStatuses()
     }
 
-    /// Tells the core the user passed Douyin's verification, so it keeps the page's cookies and reads through it.
-    func douyinVerificationPassed() async throws {
-        bridge?.reloadDouyinPage()
-        try await client().verified(mode: .douyin)
-    }
-
     /// Hands cookies to the mode (POST /api/v1/auth/{mode}/import), then the new login state.
     @discardableResult
     func importCookies(_ cookies: [CoreCookie], for mode: ModeID) async throws -> CoreAuthState {
         let state = try await client().importAuth(mode: mode, payload: cookies)
         await refreshModeStatuses()
         return state
+    }
+
+    /// Forces the hidden reverse-bridge WebView to reload Douyin afresh and notifies Core that
+    /// local verification passed (`POST /api/v1/auth/{mode}/verified`, #761 / #1325).
+    func markVerified(_ mode: ModeID) async throws {
+        if mode == .douyin {
+            bridge?.reloadDouyinPage()
+        }
+        try await client().verified(mode: mode)
     }
 
     // MARK: - Library & History

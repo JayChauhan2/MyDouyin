@@ -933,9 +933,12 @@ type app struct {
 	pluginDevDirs       []string
 	pluginDevCancel     context.CancelFunc
 	pluginDevInterval   time.Duration
-	pluginMarketURLs    []string
-	pluginAutoUpdate    bool
-	pluginInputPrefs    map[string]pluginInputPrefs
+	pluginMarketURLs      []string
+	pluginAutoUpdate      bool
+	pluginInputPrefs      map[string]pluginInputPrefs
+	pluginThemes          map[string]string
+	appliedThemeSource    mygo.ThemeSource
+	appliedThemeSourceSet bool
 	pluginMarketItems   []plugin.MarketItem
 	pluginMarketSeeded  bool
 	pluginMarketLoading bool
@@ -6964,7 +6967,7 @@ func Run() error {
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       topBarHeight,
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 18},
-			BackgroundColor:      onOff(a.orbit.theme == "dark" || a.orbit.theme == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
+			BackgroundColor:      onOff(a.effectiveThemeFor(a.mode) == "dark" || a.effectiveThemeFor(a.mode) == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
 			Content: ui.View(func(c *ui.Context) {
 				if !a.quitting {
 					a.view(c)

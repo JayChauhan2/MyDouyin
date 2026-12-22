@@ -1218,7 +1218,7 @@ dialog[open] {
         <form id="pluginInstallForm">
           <label for="pluginUrlInput">插件包 URL（支持 .mdp / .zip / GitHub 仓库或 manifest.json 地址）</label>
           <div class="inline-form">
-            <input id="pluginUrlInput" type="text" inputmode="url" autocapitalize="off" class="mono" placeholder="https://dl.imclawd.tech/mydouyin/plugins/example.mdp" required>
+            <input id="pluginUrlInput" type="text" inputmode="url" autocapitalize="off" class="mono" placeholder="https://mydouyin.pages.dev/mydouyin/plugins/example.mdp" required>
             <button type="submit" class="btn" id="btnInstallPlugin">安装 / 更新插件</button>
           </div>
         </form>
@@ -1400,6 +1400,7 @@ dialog[open] {
   </div>
   <div class="dlg-body">
     <form id="cookieForm">
+      <p id="cookieHint" class="card-desc" style="margin:0 0 10px" hidden></p>
       <label for="cookieTextarea">粘贴登录凭证数据</label>
       <textarea id="cookieTextarea" class="mono" style="min-height:170px" placeholder="支持以下任意格式：&#10;1. 请求头 Cookie 字符串（如 SESSDATA=xxx; bili_jct=yyy）&#10;2. Cookie-Editor 导出的 JSON 数组（[{&quot;name&quot;:&quot;...&quot;,&quot;value&quot;:&quot;...&quot;}]）&#10;3. Netscape cookies.txt 多行文本&#10;4. 平台导出的会话 JSON 对象" required></textarea>
       <div class="btn-row">
@@ -2781,7 +2782,7 @@ dialog[open] {
         ckBtn.className = acct.supportsQr ? 'btn alt sm grow' : 'btn sm grow';
         ckBtn.textContent = '导入 Cookie';
         ckBtn.addEventListener('click', function() {
-          openCookieModal(acct.platform, acct.label || acct.platform);
+          openCookieModal(acct.platform, acct.label || acct.platform, acct.cookieHint || '');
         });
         actions.appendChild(ckBtn);
       }
@@ -2928,9 +2929,17 @@ dialog[open] {
     stopQrPoll();
   });
 
-  function openCookieModal(platform, label) {
+  function openCookieModal(platform, label, hint) {
     state.cookiePlatform = platform;
     $('cookieTitle').textContent = label + ' · 导入 Cookie';
+    var hintEl = $('cookieHint');
+    if (hint) {
+      hintEl.textContent = hint;
+      hintEl.hidden = false;
+    } else {
+      hintEl.textContent = '';
+      hintEl.hidden = true;
+    }
     $('cookieTextarea').value = '';
     if (!$('cookieDialog').open) {
       $('cookieDialog').showModal();

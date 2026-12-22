@@ -1,14 +1,50 @@
 import UIKit
 
-/// Cross-platform & single-mode search screen with porcelain pill bar, removable recent chips,
-/// ranked hot trends, and categorized platform results.
+/// Cross-platform & single-mode search screen with compact top search bar, removable recent chips,
+/// ranked hot trends, secondary category tabs, and compact user list rows.
 @MainActor
-final class SearchViewController: UIViewController {
+final class SearchViewController: UIViewController, SystemNavigationBarHiding {
+
+    var prefersHiddenNavigationBar: Bool { true }
+
+    enum SearchResultTab: String, CaseIterable, Hashable, Sendable {
+        case all
+        case video
+        case live
+        case user
+
+        var title: String {
+            switch self {
+            case .all: return "综合"
+            case .video: return "视频"
+            case .live: return "直播"
+            case .user: return "用户"
+            }
+        }
+
+        var countUnit: String {
+            switch self {
+            case .user: return "位"
+            case .live: return "场"
+            case .all, .video: return "条"
+            }
+        }
+    }
 
     private struct HotTrendItem {
         let rank: Int
         let keyword: String
         let mode: ModeID
+    }
+
+    private struct DisplayedResultSection {
+        let data: SearchSectionData
+        let sourceSectionId: String
+        let kind: SearchResultTab
+        let totalCount: Int
+        let isSingleScope: Bool
+        let preferHorizontalRail: Bool
+        let switchToTab: SearchResultTab?
     }
 
     private enum SearchSection {
@@ -17,7 +53,7 @@ final class SearchViewController: UIViewController {
         case hotTrends(mode: ModeID, items: [HotTrendItem], isPreview: Bool)
         /// What is typed (searched on tap) followed by the core's completions.
         case suggestions([String])
-        case results(SearchSectionData, isSingleScope: Bool)
+        case results(DisplayedResultSection)
         case message(SearchMessage)
         case aiAnswer(String, mode: ModeID)
 
@@ -27,7 +63,7 @@ final class SearchViewController: UIViewController {
             case .recent(let words): return words.count
             case .hotTrends(_, let trends, _): return trends.count
             case .suggestions(let words): return words.count
-            case .results(let data, _): return data.items.count
+            case .results(let displayed): return displayed.data.items.count
             case .message: return 1
             }
         }
@@ -58,9 +94,11 @@ final class SearchViewController: UIViewController {
     /// Built-in platforms whose core adapter has a hot-search list (`Hot` in internal/core).
     private static let hotSearchModes: Set<ModeID> = [.douyin, .bili, .hongguo, .renren, .ximalaya]
     private static let previewCount = 5
+    private static let userPreviewLimit = 3
 
     private var currentQuery: String = ""
     private var target: SearchTarget
+    private(set) var selectedResultTab: SearchResultTab = .all
     /// The platform's POST /api/v1/modes/{mode}/ai_search instead of its search, for plugins that have it.
     private var usesAISearch = false
     private var aiAnswer = ""
@@ -71,6 +109,8 @@ final class SearchViewController: UIViewController {
     /// The query whose results (or failure) are on screen.
     private var submittedQuery = ""
     private var results: [SearchSectionData] = []
+    private var followedOverrides: [String: Bool] = [:]
+    private var followInFlight: Set<String> = []
     private var isSearching = false
     private var searchError: (any Error)?
     private var loadingMoreId: String?
@@ -78,15 +118,31 @@ final class SearchViewController: UIViewController {
     private var searchTask: Task<Void, Never>?
 
     private let headerContainer = UIView()
+    private let topSearchRow = UIStackView()
+    private let sidebarRevealButton = UIButton(type: .system)
     private let searchPillView = UIView()
     private let searchIconView = UIImageView()
     private let searchTextField = UITextField()
     private let clearButton = UIButton(type: .system)
     private let platformScroll = UIScrollView()
     private let platformStack = UIStackView()
+    private let resultTabContainer = UIView()
+    private let resultTabStack = UIStackView()
+    private let resultTabIndicator = UIView()
+    private var resultTabButtons: [SearchResultTab: UIButton] = [:]
+    private var renderedResultTabs: [SearchResultTab] = []
     private let aiControl = UISegmentedControl(items: ["搜索", "AI 找片"])
     private let headerHairline = UIView()
     private var collectionView: UICollectionView!
+
+    private var mainShell: MainShellController? {
+        var current = parent
+        while let candidate = current {
+            if let shell = candidate as? MainShellController { return shell }
+            current = candidate.parent
+        }
+        return nil
+    }
 
     init(store: AppStore, router: AppRouting) {
         self.store = store
@@ -102,12 +158,13 @@ final class SearchViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.canvas
-        navigationItem.title = "搜索"
+        navigationItem.title = nil
         navigationItem.largeTitleDisplayMode = .never
 
         setupSearchHeader()
         setupCollectionView()
         updateTargetControls()
+        updateResultTabControls()
         rebuildSections()
         loadHot(for: [target.mode ?? store.activeMode])
 
@@ -135,6 +192,30 @@ final class SearchViewController: UIViewController {
         )
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.syncNavigationBarHiddenForTopViewController(animated: animated)
+        refreshSidebarRevealButton()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        refreshSidebarRevealButton()
+        updateResultTabIndicatorPosition(animated: false)
+    }
+
+    func refreshSidebarRevealButton() {
+        guard isViewLoaded else { return }
+        let show = mainShell?.showsSidebarRevealButton == true
+        if sidebarRevealButton.isHidden == show {
+            sidebarRevealButton.isHidden = !show
+        }
+    }
+
+    @objc private func didTapShowSidebar() {
+        mainShell?.setSidebarCollapsed(false, animated: true)
+    }
+
     // MARK: - Search Header
 
     private func setupSearchHeader() {
@@ -142,10 +223,27 @@ final class SearchViewController: UIViewController {
         headerContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerContainer)
 
+        let sidebarCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        sidebarRevealButton.setImage(UIImage(systemName: "sidebar.left", withConfiguration: sidebarCfg), for: .normal)
+        sidebarRevealButton.tintColor = Theme.textPrimary
+        sidebarRevealButton.backgroundColor = Theme.surface
+        sidebarRevealButton.applyContinuousCorners(19)
+        sidebarRevealButton.accessibilityLabel = "显示侧边栏"
+        sidebarRevealButton.isHidden = true
+        sidebarRevealButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
+        sidebarRevealButton.translatesAutoresizingMaskIntoConstraints = false
+
         searchPillView.backgroundColor = Theme.surface
-        searchPillView.applyContinuousCorners(22)
+        searchPillView.applyContinuousCorners(21)
         searchPillView.translatesAutoresizingMaskIntoConstraints = false
-        headerContainer.addSubview(searchPillView)
+
+        topSearchRow.axis = .horizontal
+        topSearchRow.alignment = .center
+        topSearchRow.spacing = Theme.Space.sm
+        topSearchRow.addArrangedSubview(sidebarRevealButton)
+        topSearchRow.addArrangedSubview(searchPillView)
+        topSearchRow.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(topSearchRow)
 
         let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         searchIconView.image = UIImage(systemName: "magnifyingglass", withConfiguration: iconCfg)
@@ -182,10 +280,23 @@ final class SearchViewController: UIViewController {
         platformStack.translatesAutoresizingMaskIntoConstraints = false
         platformScroll.addSubview(platformStack)
 
+        resultTabContainer.accessibilityIdentifier = "search.resultTabBar"
+        resultTabContainer.isHidden = true
+        resultTabContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        resultTabStack.axis = .horizontal
+        resultTabStack.distribution = .fillEqually
+        resultTabStack.alignment = .fill
+        resultTabStack.translatesAutoresizingMaskIntoConstraints = false
+        resultTabContainer.addSubview(resultTabStack)
+
+        resultTabIndicator.applyContinuousCorners(1.5)
+        resultTabContainer.addSubview(resultTabIndicator)
+
         aiControl.selectedSegmentIndex = 0
         aiControl.addTarget(self, action: #selector(handleAIScopeChanged), for: .valueChanged)
 
-        let controls = UIStackView(arrangedSubviews: [platformScroll, aiControl])
+        let controls = UIStackView(arrangedSubviews: [platformScroll, resultTabContainer, aiControl])
         controls.axis = .vertical
         controls.spacing = Theme.Space.sm
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -202,10 +313,14 @@ final class SearchViewController: UIViewController {
             headerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            searchPillView.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: Theme.Space.md),
-            searchPillView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
-            searchPillView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
-            searchPillView.heightAnchor.constraint(equalToConstant: 44),
+            topSearchRow.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: Theme.Space.sm),
+            topSearchRow.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
+            topSearchRow.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
+
+            sidebarRevealButton.widthAnchor.constraint(equalToConstant: 38),
+            sidebarRevealButton.heightAnchor.constraint(equalToConstant: 38),
+
+            searchPillView.heightAnchor.constraint(equalToConstant: 42),
 
             searchIconView.leadingAnchor.constraint(equalTo: searchPillView.leadingAnchor, constant: 14),
             searchIconView.centerYAnchor.constraint(equalTo: searchPillView.centerYAnchor),
@@ -219,20 +334,26 @@ final class SearchViewController: UIViewController {
 
             clearButton.trailingAnchor.constraint(equalTo: searchPillView.trailingAnchor, constant: -2),
             clearButton.centerYAnchor.constraint(equalTo: searchPillView.centerYAnchor),
-            clearButton.widthAnchor.constraint(equalToConstant: 44),
-            clearButton.heightAnchor.constraint(equalToConstant: 44),
+            clearButton.widthAnchor.constraint(equalToConstant: 42),
+            clearButton.heightAnchor.constraint(equalToConstant: 42),
 
-            controls.topAnchor.constraint(equalTo: searchPillView.bottomAnchor, constant: Theme.Space.md),
+            controls.topAnchor.constraint(equalTo: topSearchRow.bottomAnchor, constant: Theme.Space.sm),
             controls.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
             controls.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
-            controls.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -Theme.Space.md),
+            controls.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -Theme.Space.sm),
 
-            platformScroll.heightAnchor.constraint(equalToConstant: 34),
+            platformScroll.heightAnchor.constraint(equalToConstant: 32),
             platformStack.topAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.topAnchor),
             platformStack.bottomAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.bottomAnchor),
             platformStack.leadingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.leadingAnchor, constant: Theme.Space.lg),
             platformStack.trailingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.trailingAnchor, constant: -Theme.Space.lg),
             platformStack.heightAnchor.constraint(equalTo: platformScroll.frameLayoutGuide.heightAnchor),
+
+            resultTabContainer.heightAnchor.constraint(equalToConstant: 36),
+            resultTabStack.topAnchor.constraint(equalTo: resultTabContainer.topAnchor),
+            resultTabStack.leadingAnchor.constraint(equalTo: resultTabContainer.leadingAnchor, constant: Theme.Space.sm),
+            resultTabStack.trailingAnchor.constraint(equalTo: resultTabContainer.trailingAnchor, constant: -Theme.Space.sm),
+            resultTabStack.bottomAnchor.constraint(equalTo: resultTabContainer.bottomAnchor, constant: -2),
 
             aiControl.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: Theme.Space.lg),
             aiControl.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -Theme.Space.lg),
@@ -318,7 +439,10 @@ final class SearchViewController: UIViewController {
     private func selectTarget(_ newTarget: SearchTarget, search: Bool = true) {
         guard newTarget != target else { return }
         target = newTarget
+        selectedResultTab = .all
+        followedOverrides.removeAll()
         updateTargetControls()
+        updateResultTabControls()
         switch newTarget {
         case .all: loadHot(for: platformModes.filter(hasHotSearch))
         case .platform(let mode): loadHot(for: [mode])
@@ -327,6 +451,183 @@ final class SearchViewController: UIViewController {
             submitSearch(submittedQuery)
         } else {
             rebuildSections()
+        }
+    }
+
+    // MARK: - Secondary Result Category Tabs
+
+    static func sectionKind(of data: SearchSectionData) -> SearchResultTab {
+        let parts = data.id.split(separator: "#")
+        if parts.count >= 2 {
+            switch parts[1] {
+            case "user": return .user
+            case "live": return .live
+            case "video": return .video
+            default: break
+            }
+        }
+        if data.title == "用户" { return .user }
+        if data.title == "直播" { return .live }
+        if data.title == "视频" { return .video }
+        if !data.items.isEmpty {
+            if data.items.allSatisfy({ $0.destination == .creator }) { return .user }
+            if data.items.allSatisfy(\.isLive) { return .live }
+        }
+        return .video
+    }
+
+    private struct NormalizedSection {
+        let kind: SearchResultTab
+        let data: SearchSectionData
+        let sourceSectionId: String
+    }
+
+    /// Normalizes Core (or mock) sections into typed user / live / video buckets so user cards
+    /// always render in the compact list layout even if a source returns mixed items in one section.
+    private func normalizedResultSections() -> [NormalizedSection] {
+        var out: [NormalizedSection] = []
+        for data in results {
+            let baseKind = Self.sectionKind(of: data)
+            if baseKind == .user || baseKind == .live || data.items.isEmpty {
+                out.append(NormalizedSection(kind: baseKind, data: data, sourceSectionId: data.id))
+                continue
+            }
+            let users = data.items.filter { $0.destination == .creator }
+            let lives = data.items.filter { $0.destination != .creator && $0.isLive }
+            let videos = data.items.filter { $0.destination != .creator && !$0.isLive }
+
+            if users.isEmpty && lives.isEmpty {
+                out.append(NormalizedSection(kind: .video, data: data, sourceSectionId: data.id))
+                continue
+            }
+            if !users.isEmpty {
+                let userData = SearchSectionData(
+                    id: "\(data.id)#split-user",
+                    source: data.source,
+                    title: "用户",
+                    items: users
+                )
+                out.append(NormalizedSection(kind: .user, data: userData, sourceSectionId: data.id))
+            }
+            if !lives.isEmpty {
+                let liveData = SearchSectionData(
+                    id: "\(data.id)#split-live",
+                    source: data.source,
+                    title: "直播",
+                    items: lives
+                )
+                out.append(NormalizedSection(kind: .live, data: liveData, sourceSectionId: data.id))
+            }
+            if !videos.isEmpty || !data.errorMessage.isEmpty {
+                let videoData = SearchSectionData(
+                    id: data.id,
+                    source: data.source,
+                    title: data.source == .douyin ? "视频" : data.title,
+                    items: videos,
+                    errorMessage: data.errorMessage,
+                    errorCode: data.errorCode,
+                    nextCursor: data.nextCursor
+                )
+                out.append(NormalizedSection(kind: .video, data: videoData, sourceSectionId: data.id))
+            }
+        }
+        return out
+    }
+
+    private func availableResultTabs(for normalized: [NormalizedSection]) -> [SearchResultTab] {
+        let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !submittedQuery.isEmpty, trimmed == submittedQuery, !usesAISearch, target != .all else {
+            return []
+        }
+        if target == .platform(.douyin) {
+            return SearchResultTab.allCases
+        }
+        let kinds = Set(normalized.map(\.kind))
+        guard kinds.count > 1 else { return [] }
+        let ordered: [SearchResultTab] = [.video, .live, .user].filter { kinds.contains($0) }
+        return [.all] + ordered
+    }
+
+    private func updateResultTabControls(normalized: [NormalizedSection]? = nil) {
+        let tabs = availableResultTabs(for: normalized ?? normalizedResultSections())
+        let shouldShow = !tabs.isEmpty
+        if !shouldShow {
+            resultTabContainer.isHidden = true
+            if !renderedResultTabs.isEmpty {
+                selectedResultTab = .all
+            }
+            return
+        }
+        if !tabs.contains(selectedResultTab) {
+            selectedResultTab = .all
+        }
+        resultTabContainer.isHidden = false
+        if tabs != renderedResultTabs {
+            renderedResultTabs = tabs
+            resultTabStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            resultTabButtons.removeAll()
+            for tab in tabs {
+                let button = UIButton(type: .system)
+                button.accessibilityIdentifier = "search.resultTab.\(tab.rawValue)"
+                button.accessibilityLabel = tab.title
+                button.addAction(UIAction { [weak self] _ in
+                    self?.selectResultTab(tab)
+                }, for: .touchUpInside)
+                resultTabStack.addArrangedSubview(button)
+                resultTabButtons[tab] = button
+            }
+        }
+        let accent = Theme.accent(for: target.mode ?? store.activeMode)
+        resultTabIndicator.backgroundColor = accent
+        for tab in tabs {
+            guard let button = resultTabButtons[tab] else { continue }
+            let selected = tab == selectedResultTab
+            var config = UIButton.Configuration.plain()
+            config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 8, trailing: 8)
+            var attrs = AttributeContainer()
+            attrs.font = .systemFont(ofSize: 14.5, weight: selected ? .semibold : .medium)
+            attrs.foregroundColor = selected ? Theme.textPrimary : Theme.textSecondary
+            config.attributedTitle = AttributedString(tab.title, attributes: attrs)
+            button.configuration = config
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+        }
+        resultTabContainer.layoutIfNeeded()
+        updateResultTabIndicatorPosition(animated: false)
+    }
+
+    private func updateResultTabIndicatorPosition(animated: Bool) {
+        guard !resultTabContainer.isHidden,
+              let activeButton = resultTabButtons[selectedResultTab],
+              activeButton.bounds.width > 0 else {
+            resultTabIndicator.isHidden = true
+            return
+        }
+        resultTabIndicator.isHidden = false
+        let buttonFrame = resultTabContainer.convert(activeButton.bounds, from: activeButton)
+        let indicatorWidth: CGFloat = min(28, max(18, buttonFrame.width * 0.36))
+        let targetFrame = CGRect(
+            x: buttonFrame.midX - indicatorWidth / 2,
+            y: resultTabContainer.bounds.height - 3,
+            width: indicatorWidth,
+            height: 2.5
+        )
+        if animated {
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.resultTabIndicator.frame = targetFrame
+            }
+        } else {
+            resultTabIndicator.frame = targetFrame
+        }
+    }
+
+    func selectResultTab(_ tab: SearchResultTab) {
+        guard selectedResultTab != tab else { return }
+        selectedResultTab = tab
+        updateResultTabControls()
+        updateResultTabIndicatorPosition(animated: true)
+        rebuildSections()
+        if collectionView.contentOffset.y > 0 {
+            collectionView.setContentOffset(.zero, animated: false)
         }
     }
 
@@ -352,6 +653,7 @@ final class SearchViewController: UIViewController {
         collectionView.register(HotTrendRowCell.self, forCellWithReuseIdentifier: HotTrendRowCell.reuseId)
         collectionView.register(SearchMessageCell.self, forCellWithReuseIdentifier: SearchMessageCell.reuseId)
         collectionView.register(SearchAIAnswerCell.self, forCellWithReuseIdentifier: SearchAIAnswerCell.reuseId)
+        collectionView.register(SearchUserRowCell.self, forCellWithReuseIdentifier: SearchUserRowCell.reuseId)
         collectionView.register(ShortVideoCardCell.self, forCellWithReuseIdentifier: ShortVideoCardCell.reuseId)
         collectionView.register(DramaPosterCardCell.self, forCellWithReuseIdentifier: DramaPosterCardCell.reuseId)
         collectionView.register(LandscapeVideoCardCell.self, forCellWithReuseIdentifier: LandscapeVideoCardCell.reuseId)
@@ -442,7 +744,24 @@ final class SearchViewController: UIViewController {
             }
             return layoutSection
 
-        case .results(let data, let isSingleScope):
+        case .results(let displayed):
+            let data = displayed.data
+            if displayed.kind == .user {
+                let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(74))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+                let layoutSection = NSCollectionLayoutSection(group: group)
+                layoutSection.interGroupSpacing = 0
+                layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                    top: Theme.Space.xs,
+                    leading: inset,
+                    bottom: Theme.Space.lg,
+                    trailing: inset
+                )
+                layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 36)]
+                return layoutSection
+            }
+
             let presentation = CardPresentation.of(data.source, aspect: data.items.first?.aspect)
             if presentation == .feedRow {
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(176))
@@ -484,7 +803,7 @@ final class SearchViewController: UIViewController {
                 return layoutSection
             }
 
-            if !isSingleScope {
+            if !displayed.isSingleScope || displayed.preferHorizontalRail {
                 let itemWidth: CGFloat
                 let estHeight: CGFloat
                 switch presentation {
@@ -560,6 +879,8 @@ final class SearchViewController: UIViewController {
 
     private func rebuildSections() {
         let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = normalizedResultSections()
+        updateResultTabControls(normalized: normalized)
         var built: [SearchSection] = []
 
         if trimmed.isEmpty {
@@ -572,20 +893,71 @@ final class SearchViewController: UIViewController {
                 built.append(.message(.loading))
             } else if let searchError {
                 built.append(.message(Self.failure(searchError, source: nil)))
-            } else if results.isEmpty, aiAnswer.isEmpty {
+            } else if normalized.isEmpty, aiAnswer.isEmpty {
                 built.append(.message(.empty("没有找到「\(trimmed)」相关内容")))
             }
             if !isSearching, !aiAnswer.isEmpty, let mode = target.mode {
                 built.append(.aiAnswer(aiAnswer, mode: mode))
             }
-            for data in results {
-                built.append(.results(data, isSingleScope: target != .all))
-                if data.items.isEmpty, !data.errorMessage.isEmpty {
-                    built.append(.message(.failed(
-                        text: data.errorMessage, action: Self.action(forCode: data.errorCode), source: data.source
-                    )))
-                } else if target != .all, !usesAISearch, !data.nextCursor.isEmpty {
-                    built.append(.message(loadingMoreId == data.id ? .loading : .loadMore(sectionId: data.id)))
+
+            let isSingleScope = target != .all
+            let hasTabs = !resultTabContainer.isHidden
+            let activeTab = hasTabs ? selectedResultTab : .all
+            let filtered: [NormalizedSection]
+            if activeTab == .all {
+                filtered = normalized
+            } else {
+                filtered = normalized.filter { $0.kind == activeTab }
+            }
+
+            let hasNonUserInAll = activeTab == .all && filtered.contains { $0.kind != .user && !$0.data.items.isEmpty }
+            let hasVideoInAll = activeTab == .all && filtered.contains { $0.kind == .video && !$0.data.items.isEmpty }
+
+            if !isSearching, searchError == nil, activeTab != .all, filtered.allSatisfy({ $0.data.items.isEmpty && $0.data.errorMessage.isEmpty }) {
+                built.append(.message(.empty("没有找到「\(trimmed)」相关\(activeTab.title)")))
+            } else {
+                for entry in filtered {
+                    let totalCount = entry.data.items.count
+                    var displayData = entry.data
+                    var switchToTab: SearchResultTab? = nil
+                    var preferRail = false
+
+                    if activeTab == .all, entry.kind == .user, hasNonUserInAll, totalCount > Self.userPreviewLimit {
+                        displayData = SearchSectionData(
+                            id: entry.data.id,
+                            source: entry.data.source,
+                            title: entry.data.title,
+                            items: Array(entry.data.items.prefix(Self.userPreviewLimit)),
+                            errorMessage: entry.data.errorMessage,
+                            errorCode: entry.data.errorCode,
+                            nextCursor: entry.data.nextCursor
+                        )
+                        if hasTabs { switchToTab = .user }
+                    } else if activeTab == .all, entry.kind == .live, hasVideoInAll, !entry.data.items.isEmpty {
+                        preferRail = true
+                        if hasTabs { switchToTab = .live }
+                    }
+
+                    let displayed = DisplayedResultSection(
+                        data: displayData,
+                        sourceSectionId: entry.sourceSectionId,
+                        kind: entry.kind,
+                        totalCount: totalCount,
+                        isSingleScope: isSingleScope,
+                        preferHorizontalRail: preferRail,
+                        switchToTab: switchToTab
+                    )
+                    built.append(.results(displayed))
+
+                    if displayData.items.isEmpty, !displayData.errorMessage.isEmpty {
+                        built.append(.message(.failed(
+                            text: displayData.errorMessage,
+                            action: Self.action(forCode: displayData.errorCode),
+                            source: displayData.source
+                        )))
+                    } else if isSingleScope, !usesAISearch, !displayData.nextCursor.isEmpty, !preferRail {
+                        built.append(.message(loadingMoreId == entry.sourceSectionId ? .loading : .loadMore(sectionId: entry.sourceSectionId)))
+                    }
                 }
             }
         } else {
@@ -679,6 +1051,8 @@ final class SearchViewController: UIViewController {
         suggestTask?.cancel()
         submittedQuery = query
         results = []
+        followedOverrides.removeAll()
+        followInFlight.removeAll()
         aiAnswer = ""
         searchError = nil
         loadingMoreId = nil
@@ -720,6 +1094,7 @@ final class SearchViewController: UIViewController {
     private func loadMore(sectionId: String) {
         guard loadingMoreId == nil, let index = results.firstIndex(where: { $0.id == sectionId }) else { return }
         let section = results[index]
+        let expectedKind = Self.sectionKind(of: section)
         let query = submittedQuery
         loadingMoreId = sectionId
         rebuildSections()
@@ -728,7 +1103,8 @@ final class SearchViewController: UIViewController {
             do {
                 let page = try await self.store.media().search(query: query, mode: section.source, cursor: section.nextCursor)
                 guard query == self.submittedQuery, let current = self.results.firstIndex(where: { $0.id == sectionId }) else { return }
-                let more = page.first { $0.source == section.source }
+                let more = page.first { $0.source == section.source && Self.sectionKind(of: $0) == expectedKind }
+                    ?? page.first { $0.source == section.source }
                 let seen = Set(self.results[current].items.map(\.id))
                 let old = self.results[current]
                 self.results[current] = SearchSectionData(
@@ -741,6 +1117,33 @@ final class SearchViewController: UIViewController {
             }
             self.loadingMoreId = nil
             self.rebuildSections()
+        }
+    }
+
+    private func isUserFollowed(_ card: MediaCard) -> Bool {
+        followedOverrides[card.id] ?? (card.extra["followed"]?.boolValue ?? false)
+    }
+
+    private func toggleFollow(for card: MediaCard) {
+        guard !followInFlight.contains(card.id) else { return }
+        let targetState = !isUserFollowed(card)
+        followInFlight.insert(card.id)
+        collectionView.reloadData()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let updated = try await self.store.setFollowing(
+                    targetState,
+                    source: card.source,
+                    id: card.id,
+                    authorId: card.creatorId
+                )
+                self.followedOverrides[card.id] = updated
+            } catch {
+                ToastPresenter.show("关注操作失败：\(error.localizedDescription)", in: self)
+            }
+            self.followInFlight.remove(card.id)
+            self.collectionView.reloadData()
         }
     }
 
@@ -797,6 +1200,8 @@ final class SearchViewController: UIViewController {
     @objc private func didTapClear() {
         searchTask?.cancel()
         submittedQuery = ""
+        selectedResultTab = .all
+        followedOverrides.removeAll()
         applyQuery("", commitRecent: false)
     }
 
@@ -929,8 +1334,28 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             )
             return cell
 
-        case .results(let data, _):
+        case .results(let displayed):
+            let data = displayed.data
             let card = data.items[indexPath.item]
+            if displayed.kind == .user || card.destination == .creator {
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: SearchUserRowCell.reuseId,
+                    for: indexPath
+                ) as? SearchUserRowCell else { return UICollectionViewCell() }
+                let canFollow = card.extra["canFollow"]?.boolValue ?? false
+                cell.configure(
+                    card: card,
+                    followed: isUserFollowed(card),
+                    canFollow: canFollow,
+                    isFollowLoading: followInFlight.contains(card.id),
+                    accent: Theme.accent(for: card.source),
+                    isFirst: indexPath.item == 0,
+                    isLast: indexPath.item == data.items.count - 1
+                ) { [weak self] in
+                    self?.toggleFollow(for: card)
+                }
+                return cell
+            }
             switch card.presentation {
             case .shortVideo:
                 guard let cell = collectionView.dequeueReusableCell(
@@ -1045,13 +1470,29 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             }
             return header
 
-        case .results(let data, _):
+        case .results(let displayed):
             guard let header = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind,
                 withReuseIdentifier: SearchPlatformHeaderView.reuseId,
                 for: indexPath
             ) as? SearchPlatformHeaderView else { return UICollectionReusableView() }
-            header.configure(source: data.source, title: data.title, count: data.items.count)
+            let actionTitle: String?
+            if let nextTab = displayed.switchToTab {
+                actionTitle = nextTab == .user ? "查看全部 \(displayed.totalCount) 位" : "查看全部"
+            } else {
+                actionTitle = nil
+            }
+            header.configure(
+                source: displayed.data.source,
+                title: displayed.data.title,
+                count: displayed.totalCount,
+                unit: displayed.kind.countUnit,
+                actionTitle: actionTitle,
+                accent: Theme.accent(for: displayed.data.source)
+            ) { [weak self] in
+                guard let nextTab = displayed.switchToTab else { return }
+                self?.selectResultTab(nextTab)
+            }
             return header
 
         case .suggestions, .message, .aiAnswer:
@@ -1075,7 +1516,8 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             guard words.indices.contains(indexPath.item) else { return }
             applyQuery(words[indexPath.item], commitRecent: true)
 
-        case .results(let data, _):
+        case .results(let displayed):
+            let data = displayed.data
             guard data.items.indices.contains(indexPath.item) else { return }
             searchTextField.resignFirstResponder()
             router.openCard(data.items[indexPath.item], playlist: data.items, from: self)
@@ -1091,12 +1533,36 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard sections.indices.contains(indexPath.section),
-              case .results(let data, _) = sections[indexPath.section],
-              data.items.indices.contains(indexPath.item) else {
+              case .results(let displayed) = sections[indexPath.section],
+              displayed.data.items.indices.contains(indexPath.item) else {
             return nil
         }
 
-        let card = data.items[indexPath.item]
+        let card = displayed.data.items[indexPath.item]
+        if displayed.kind == .user || card.destination == .creator {
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                guard let self else { return nil }
+                var actions: [UIAction] = [
+                    UIAction(
+                        title: "查看创作者主页",
+                        image: UIImage(systemName: "person.crop.circle")
+                    ) { [weak self] _ in
+                        guard let self else { return }
+                        self.router.openCreator(of: card, from: self)
+                    }
+                ]
+                if card.extra["canFollow"]?.boolValue == true {
+                    let followed = self.isUserFollowed(card)
+                    actions.append(UIAction(
+                        title: followed ? "取消关注" : "关注创作者",
+                        image: UIImage(systemName: followed ? "person.badge.minus" : "person.badge.plus")
+                    ) { [weak self] _ in
+                        self?.toggleFollow(for: card)
+                    })
+                }
+                return UIMenu(title: card.title, children: actions)
+            }
+        }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
             let collected = self.store.isCollected(card)
@@ -1139,9 +1605,9 @@ extension SearchViewController: UICollectionViewDataSourcePrefetching {
         urls.reserveCapacity(indexPaths.count * 2)
         for indexPath in indexPaths {
             guard sections.indices.contains(indexPath.section),
-                  case .results(let data, _) = sections[indexPath.section],
-                  data.items.indices.contains(indexPath.item) else { continue }
-            let card = data.items[indexPath.item]
+                  case .results(let displayed) = sections[indexPath.section],
+                  displayed.data.items.indices.contains(indexPath.item) else { continue }
+            let card = displayed.data.items[indexPath.item]
             if let cover = card.coverURL { urls.append(cover) }
             if let avatar = card.authorAvatarURL { urls.append(avatar) }
         }
@@ -1360,6 +1826,8 @@ private final class SearchPlatformHeaderView: UICollectionReusableView {
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let countBadge = PillBadgeView()
+    private let actionButton = UIButton(type: .system)
+    private var onAction: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1378,6 +1846,13 @@ private final class SearchPlatformHeaderView: UICollectionReusableView {
         countBadge.translatesAutoresizingMaskIntoConstraints = false
         addSubview(countBadge)
 
+        actionButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        actionButton.setContentHuggingPriority(.required, for: .horizontal)
+        actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        actionButton.addTarget(self, action: #selector(didTapAction), for: .touchUpInside)
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(actionButton)
+
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
@@ -1389,7 +1864,10 @@ private final class SearchPlatformHeaderView: UICollectionReusableView {
 
             countBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
             countBadge.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
-            countBadge.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            countBadge.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -8),
+
+            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            actionButton.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
         ])
     }
 
@@ -1397,14 +1875,35 @@ private final class SearchPlatformHeaderView: UICollectionReusableView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(source: ModeID, title: String, count: Int) {
+    func configure(
+        source: ModeID,
+        title: String,
+        count: Int,
+        unit: String = "条",
+        actionTitle: String? = nil,
+        accent: UIColor? = nil,
+        onAction: (() -> Void)? = nil
+    ) {
         ModeIcon.apply(source, to: iconView)
         titleLabel.text = title
         countBadge.configure(
-            text: "\(count) 条",
+            text: "\(count) \(unit)",
             fill: Theme.surfaceElevated,
             ink: Theme.textSecondary
         )
+        self.onAction = onAction
+        if let actionTitle, !actionTitle.isEmpty {
+            actionButton.isHidden = false
+            actionButton.setTitle(actionTitle, for: .normal)
+            actionButton.setTitleColor(accent ?? Theme.textSecondary, for: .normal)
+        } else {
+            actionButton.isHidden = true
+            actionButton.setTitle(nil, for: .normal)
+        }
+    }
+
+    @objc private func didTapAction() {
+        onAction?()
     }
 }
 

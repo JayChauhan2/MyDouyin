@@ -442,6 +442,16 @@ func (c *DiskCache) ListCachedChapters(sourceID, bookID string) ([]ChapterConten
 
 // GetDirectory returns a fresh cached Directory if within DirectoryTTL.
 func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, error) {
+	return c.getDirectory(sourceID, bookID, false)
+}
+
+// GetStaleDirectory returns a cached Directory even if past DirectoryTTL,
+// for offline fallback when a live refresh fails.
+func (c *DiskCache) GetStaleDirectory(sourceID, bookID string) (*Directory, bool, error) {
+	return c.getDirectory(sourceID, bookID, true)
+}
+
+func (c *DiskCache) getDirectory(sourceID, bookID string, allowStale bool) (*Directory, bool, error) {
 	if _, err := safeBookSegment(sourceID, bookID); err != nil {
 		return nil, false, err
 	}
@@ -466,7 +476,7 @@ func (c *DiskCache) GetDirectory(sourceID, bookID string) (*Directory, bool, err
 		_ = c.removeEntryLocked(p)
 		return nil, false, nil
 	}
-	if !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > c.directoryTTL {
+	if !allowStale && !dir.FetchedAt.IsZero() && c.now().Sub(dir.FetchedAt) > c.directoryTTL {
 		return nil, false, nil
 	}
 	c.touchLocked(p)

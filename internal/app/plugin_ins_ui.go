@@ -650,6 +650,7 @@ func (a *app) pluginDeclarativeSocialCard(c *ui.Context, p *pluginApp, key strin
 				}
 			}
 			a.pluginRenderCardBadges(c, p, card, hovered)
+			a.pluginCardHoverPreview(c, p, mediaBtn, card)
 		})
 		if mediaBtn.Clicked() {
 			p.wf.seq = seq

@@ -26,6 +26,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 
 	"douyin/internal/bili"
+	"douyin/internal/companion"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hg"
@@ -49,8 +50,8 @@ const (
 )
 
 var (
-	reCurlCookieHdr  = regexp.MustCompile(`(?i)(?:-H|--header)\s+['"]cookie:\s*([^'"]+)['"]`)
-	reCurlCookieFlag = regexp.MustCompile(`(?i)(?:-b|--cookie)\s+['"]([^'"]+)['"]`)
+	reCurlCookieHdr  = regexp.MustCompile(`(?i)(?:-H|--header)\s+\$?['"]cookie:\s*([^'"]+)['"]`)
+	reCurlCookieFlag = regexp.MustCompile(`(?i)(?:-b|--cookie)\s+\$?['"]([^'"]+)['"]`)
 )
 
 // AccountView is one platform card in GET /admin/api/accounts.
@@ -62,6 +63,7 @@ type AccountView struct {
 	VIP            bool   `json:"vip"`
 	SupportsQR     bool   `json:"supportsQr"`
 	SupportsCookie bool   `json:"supportsCookie"`
+	CookieHint     string `json:"cookieHint,omitempty"`
 	UpdatedAt      string `json:"updatedAt"`
 }
 
@@ -85,8 +87,76 @@ type platformSpec struct {
 	label          string
 	supportsQR     bool
 	supportsCookie bool
+	cookieHint     string
 	relSessionPath string
 	isPlugin       bool
+}
+
+type pluginCookieRule struct {
+	matchDomains   []string
+	persistDomains []string
+	requiredKeys   []string
+	missingHint    string
+	cookieHint     string
+}
+
+var builtinPluginCookieRules = map[string]pluginCookieRule{
+	"twitter": {
+		matchDomains:   []string{"x.com", "twitter.com"},
+		persistDomains: []string{"x.com", "twitter.com"},
+		requiredKeys:   []string{"auth_token", "ct0"},
+		missingHint:    "未检测到推特登录凭据（需包含 auth_token 和 ct0，请在已登录的 x.com 页面复制完整 Cookie）",
+		cookieHint:     "请在已登录的 x.com 页面复制完整 Cookie（需包含 auth_token 与 ct0），支持请求头 Cookie、Copy as cURL、Cookie-Editor JSON、Netscape cookies.txt 或 twitter-session.json。",
+	},
+	"ins": {
+		matchDomains:   []string{"instagram.com"},
+		persistDomains: []string{"instagram.com"},
+		requiredKeys:   []string{"sessionid"},
+		missingHint:    "未检测到 Instagram 登录凭据（缺少 sessionid，请在已登录的 instagram.com 页面复制完整 Cookie）",
+		cookieHint:     "请在已登录的 instagram.com 页面复制完整 Cookie（需包含 sessionid），支持请求头 Cookie、Copy as cURL、Cookie-Editor JSON 或 Netscape cookies.txt。",
+	},
+	"xhs": {
+		matchDomains:   []string{"xiaohongshu.com"},
+		persistDomains: []string{"xiaohongshu.com"},
+		requiredKeys:   []string{"web_session"},
+		missingHint:    "未检测到小红书登录凭据（缺少 web_session，请在已登录的小红书网页复制 Cookie 或 cURL）",
+		cookieHint:     "请在已登录的小红书网页复制完整 Cookie 或 Copy as cURL（需包含 web_session）。",
+	},
+	"zhihu": {
+		matchDomains:   []string{"zhihu.com"},
+		persistDomains: []string{"zhihu.com"},
+		requiredKeys:   []string{"z_c0"},
+		missingHint:    "未检测到知乎登录凭据（缺少 z_c0，请在已登录的 zhihu.com 页面复制完整 Cookie）",
+		cookieHint:     "请在已登录的 zhihu.com 页面复制完整 Cookie（需包含 z_c0）。",
+	},
+	"weread": {
+		matchDomains:   []string{"weread.qq.com", "qq.com"},
+		persistDomains: []string{"weread.qq.com"},
+		requiredKeys:   []string{"wr_skey", "wr_vid"},
+		missingHint:    "未检测到微信读书登录凭据（需包含 wr_skey 和 wr_vid，请在已登录的 weread.qq.com 页面复制完整 Cookie）",
+		cookieHint:     "请在已登录的 weread.qq.com 页面复制完整 Cookie（需包含 wr_skey 与 wr_vid）。",
+	},
+	"dongpian": {
+		matchDomains:   []string{"dongpian.ai"},
+		persistDomains: []string{"www.dongpian.ai"},
+	},
+}
+
+func pluginAccountDisplayLabel(id, label, name string) string {
+	l := firstNonEmpty(label, name, id)
+	if strings.EqualFold(strings.TrimSpace(id), "twitter") && l == "推特" {
+		return "推特 (X)"
+	}
+	return l
+}
+
+func marketItemHasCapability(caps []string, want string) bool {
+	for _, c := range caps {
+		if strings.EqualFold(strings.TrimSpace(c), want) {
+			return true
+		}
+	}
+	return false
 }
 
 var allPlatforms = []platformSpec{
@@ -172,8 +242,8 @@ func newAccountManagerWithPlugins(dataDir string, hc *http.Client, ep accountEnd
 }
 
 func (m *accountManager) allPlatformSpecs() []platformSpec {
-	out := make([]platformSpec, 0, len(allPlatforms)+4)
-	seen := make(map[string]bool, len(allPlatforms)+4)
+	out := make([]platformSpec, 0, len(allPlatforms)+8)
+	seen := make(map[string]bool, len(allPlatforms)+8)
 	for _, p := range allPlatforms {
 		out = append(out, p)
 		seen[p.id] = true
@@ -187,13 +257,30 @@ func (m *accountManager) allPlatformSpecs() []platformSpec {
 			seen[id] = true
 			out = append(out, platformSpec{
 				id:             pm.ID,
-				label:          firstNonEmpty(pm.Label, pm.Name, pm.ID),
+				label:          pluginAccountDisplayLabel(pm.ID, pm.Label, pm.Name),
 				supportsQR:     false,
 				supportsCookie: true,
+				cookieHint:     builtinPluginCookieRules[id].cookieHint,
 				relSessionPath: "Douyin/" + pm.SessionFileName(),
 				isPlugin:       true,
 			})
 		}
+	}
+	for _, item := range plugin.SeedMarketItems() {
+		id := strings.ToLower(strings.TrimSpace(item.ID))
+		if id == "" || seen[id] || !marketItemHasCapability(item.Capabilities, plugin.CapCookieAuth) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, platformSpec{
+			id:             strings.TrimSpace(item.ID),
+			label:          pluginAccountDisplayLabel(item.ID, item.Label, item.Name),
+			supportsQR:     false,
+			supportsCookie: true,
+			cookieHint:     builtinPluginCookieRules[id].cookieHint,
+			relSessionPath: "Douyin/" + strings.TrimSpace(item.ID) + "-session.json",
+			isPlugin:       true,
+		})
 	}
 	return out
 }
@@ -309,6 +396,7 @@ func (m *accountManager) inspectAccount(spec platformSpec) AccountView {
 		Label:          spec.label,
 		SupportsQR:     spec.supportsQR,
 		SupportsCookie: spec.supportsCookie,
+		CookieHint:     spec.cookieHint,
 	}
 	path := m.sessionAbsPath(spec)
 	raw, err := os.ReadFile(path)
@@ -454,43 +542,11 @@ func (m *accountManager) inspectAccount(spec platformSpec) AccountView {
 }
 
 func (m *accountManager) populatePluginAccountView(view *AccountView, pluginID string, raw []byte, modTime string) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return
-	}
-	switch {
-	case strings.HasPrefix(trimmed, "{"):
-		var sess struct {
-			Cookie          string `json:"cookie"`
-			AnonymousID     string `json:"anonymous_id"`
-			IsAuthenticated *bool  `json:"is_authenticated"`
-			UserID          string `json:"user_id"`
-			Nickname        string `json:"nickname"`
-		}
-		if json.Unmarshal([]byte(trimmed), &sess) == nil && strings.TrimSpace(sess.Cookie) != "" {
-			authed := (sess.IsAuthenticated != nil && *sess.IsAuthenticated) ||
-				(sess.IsAuthenticated == nil && strings.TrimSpace(sess.AnonymousID) == "") ||
-				strings.TrimSpace(sess.UserID) != "" ||
-				strings.TrimSpace(sess.Nickname) != ""
-			if authed {
-				view.LoggedIn = true
-				view.Username = firstNonEmpty(sess.Nickname, sess.UserID, "已导入 Cookie")
-				view.UpdatedAt = modTime
-			}
-		}
-	case strings.HasPrefix(trimmed, "["):
-		var cs []dy.Cookie
-		if json.Unmarshal([]byte(trimmed), &cs) == nil && len(cs) > 0 {
-			view.LoggedIn = true
-			view.Username = firstNonEmpty(cookieVal(cs, "nickname"), cookieVal(cs, "uid"), "已导入 Cookie")
-			view.UpdatedAt = modTime
-		}
-	default:
-		if strings.Contains(trimmed, "=") {
-			view.LoggedIn = true
-			view.Username = "已导入 Cookie"
-			view.UpdatedAt = modTime
-		}
+	info := companion.InspectPluginSession(pluginID, raw)
+	if info.LoggedIn {
+		view.LoggedIn = true
+		view.Username = firstNonEmpty(info.Username, "已导入 Cookie")
+		view.UpdatedAt = modTime
 	}
 	if m.plugins != nil {
 		if inst := m.plugins.Loaded(pluginID); inst != nil {
@@ -509,12 +565,20 @@ func (m *accountManager) populatePluginAccountView(view *AccountView, pluginID s
 }
 
 // IsSessionExportable checks whether a relative session path under dataDir holds
-// an active login session (avoiding exporting blank deviceId-only files).
+// an active login session (avoiding exporting blank deviceId-only or guest-only files).
 func (m *accountManager) IsSessionExportable(relPath string) bool {
 	for _, spec := range m.allPlatformSpecs() {
 		if spec.relSessionPath == relPath {
 			return m.inspectAccount(spec).LoggedIn
 		}
+	}
+	if id, ok := companion.PluginSessionIDFromPath(relPath); ok {
+		raw, err := os.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
+		return err == nil && companion.InspectPluginSession(id, raw).LoggedIn
+	}
+	if _, ok := companion.PluginSecretsIDFromPath(relPath); ok {
+		raw, err := os.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
+		return err == nil && companion.HasPluginSecrets(raw)
 	}
 	return true
 }
@@ -1067,8 +1131,32 @@ func (m *accountManager) ImportCookie(ctx context.Context, platform, rawInput st
 	return AccountView{}, errBadInput("不支持导入：" + spec.label)
 }
 
+type persistedPluginCookie struct {
+	Name       string     `json:"name"`
+	Value      string     `json:"value"`
+	Domain     string     `json:"domain,omitempty"`
+	HostOnly   bool       `json:"host_only,omitempty"`
+	Path       string     `json:"path,omitempty"`
+	Expires    *time.Time `json:"expires,omitempty"`
+	HttpOnly   bool       `json:"http_only,omitempty"`
+	Secure     bool       `json:"secure,omitempty"`
+	FromImport bool       `json:"from_import,omitempty"`
+}
+
+type persistedPluginSession struct {
+	Cookie          string                  `json:"cookie,omitempty"`
+	AnonymousID     string                  `json:"anonymous_id,omitempty"`
+	IsAuthenticated bool                    `json:"is_authenticated,omitempty"`
+	UserID          string                  `json:"user_id,omitempty"`
+	Nickname        string                  `json:"nickname,omitempty"`
+	Cookies         []persistedPluginCookie `json:"cookies,omitempty"`
+}
+
 func (m *accountManager) importPluginCookie(spec platformSpec, trimmed string) error {
-	cs, err := parseDomainCookies(trimmed, "", "")
+	id := strings.ToLower(strings.TrimSpace(spec.id))
+	rule, hasRule := builtinPluginCookieRules[id]
+
+	cs, err := parseDomainCookiesFor(trimmed, rule.matchDomains, "")
 	if err != nil {
 		return errBadInput(spec.label + " Cookie 格式错误：" + err.Error())
 	}
@@ -1083,6 +1171,67 @@ func (m *accountManager) importPluginCookie(spec platformSpec, trimmed string) e
 		return errBadInput("未解析到有效的 Cookie 键值对")
 	}
 
+	for _, reqKey := range rule.requiredKeys {
+		if cookieVal(cs, reqKey) == "" {
+			msg := rule.missingHint
+			if msg == "" {
+				msg = spec.label + " 缺少必需的登录 Cookie：" + reqKey
+			}
+			return errBadInput(msg)
+		}
+	}
+
+	// Preserve user_id/nickname if the user pasted an exported <plugin>-session.json.
+	var pastedMeta struct {
+		UserID   string `json:"user_id"`
+		Nickname string `json:"nickname"`
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &pastedMeta)
+	}
+
+	if hasRule {
+		domains := rule.persistDomains
+		if len(domains) == 0 {
+			domains = []string{""}
+		}
+		persisted := make([]persistedPluginCookie, 0, len(cs)*len(domains))
+		for _, dom := range domains {
+			for _, ck := range cs {
+				if ck.Name == "" || ck.Value == "" {
+					continue
+				}
+				persisted = append(persisted, persistedPluginCookie{
+					Name:       ck.Name,
+					Value:      ck.Value,
+					Domain:     dom,
+					HostOnly:   false,
+					Path:       firstNonEmpty(ck.Path, "/"),
+					HttpOnly:   ck.HTTPOnly,
+					Secure:     ck.Secure,
+					FromImport: true,
+				})
+			}
+		}
+		doc := persistedPluginSession{
+			IsAuthenticated: true,
+			UserID:          strings.TrimSpace(pastedMeta.UserID),
+			Nickname:        strings.TrimSpace(pastedMeta.Nickname),
+			Cookies:         persisted,
+		}
+		if id == "dongpian" {
+			doc.Cookie = firstNonEmpty(cookieVal(cs, "ai_movie_session"), cookieHeader)
+		}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := writeAtomic0600(m.sessionAbsPath(spec), raw); err != nil {
+			return err
+		}
+		return nil
+	}
+
 	if m.plugins != nil {
 		if inst, err := m.plugins.Open(spec.id); err == nil && inst != nil {
 			if ierr := inst.ImportCookie(cookieHeader); ierr != nil && !errors.Is(ierr, plugin.ErrUnsupported) {
@@ -1091,9 +1240,27 @@ func (m *accountManager) importPluginCookie(spec platformSpec, trimmed string) e
 		}
 	}
 	if !m.inspectAccount(spec).LoggedIn {
-		doc := map[string]any{
-			"cookie":           cookieHeader,
-			"is_authenticated": true,
+		persisted := make([]persistedPluginCookie, 0, len(cs))
+		for _, ck := range cs {
+			if ck.Name == "" || ck.Value == "" {
+				continue
+			}
+			persisted = append(persisted, persistedPluginCookie{
+				Name:       ck.Name,
+				Value:      ck.Value,
+				Domain:     strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ck.Domain)), "."),
+				Path:       firstNonEmpty(ck.Path, "/"),
+				HttpOnly:   ck.HTTPOnly,
+				Secure:     ck.Secure,
+				FromImport: true,
+			})
+		}
+		doc := persistedPluginSession{
+			Cookie:          cookieHeader,
+			IsAuthenticated: true,
+			UserID:          strings.TrimSpace(pastedMeta.UserID),
+			Nickname:        strings.TrimSpace(pastedMeta.Nickname),
+			Cookies:         persisted,
 		}
 		raw, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
@@ -1481,31 +1648,78 @@ func parseFanqieCookies(trimmed string) (map[string]string, error) {
 // {"cookie":"..."} wrappers, Netscape cookies.txt, Copy-as-cURL commands, or
 // raw Cookie header strings into []dy.Cookie.
 func parseDomainCookies(raw, matchDomain, defaultDomain string) ([]dy.Cookie, error) {
+	var matchDomains []string
+	if strings.TrimSpace(matchDomain) != "" {
+		matchDomains = []string{matchDomain}
+	}
+	return parseDomainCookiesFor(raw, matchDomains, defaultDomain)
+}
+
+func parseFlexibleCookieExpiryUnix(raw json.RawMessage) int64 {
+	s := bytes.TrimSpace(raw)
+	if len(s) == 0 || bytes.Equal(s, []byte("null")) {
+		return 0
+	}
+	if s[0] == '"' {
+		var str string
+		if json.Unmarshal(s, &str) != nil {
+			return 0
+		}
+		str = strings.TrimSpace(str)
+		if str == "" {
+			return 0
+		}
+		if t, err := time.Parse(time.RFC3339Nano, str); err == nil && t.Year() > 1 {
+			return t.Unix()
+		}
+		if t, err := time.Parse(time.RFC3339, str); err == nil && t.Year() > 1 {
+			return t.Unix()
+		}
+		return 0
+	}
+	var num float64
+	if json.Unmarshal(s, &num) == nil && !math.IsNaN(num) && !math.IsInf(num, 0) && num > 0 {
+		return int64(math.Trunc(num))
+	}
+	return 0
+}
+
+func parseDomainCookiesFor(raw string, matchDomains []string, defaultDomain string) ([]dy.Cookie, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil, errors.New("空 Cookie")
 	}
 
 	type rawJSONCookie struct {
-		Name           string  `json:"name"`
-		Value          string  `json:"value"`
-		Domain         string  `json:"domain"`
-		Path           string  `json:"path"`
-		Expires        float64 `json:"expires"`
-		ExpirationDate float64 `json:"expirationDate"`
-		Secure         bool    `json:"secure"`
-		HTTPOnly       bool    `json:"httpOnly"`
+		Name           string          `json:"name"`
+		Value          string          `json:"value"`
+		Domain         string          `json:"domain"`
+		Path           string          `json:"path"`
+		Expires        json.RawMessage `json:"expires"`
+		ExpirationDate json.RawMessage `json:"expirationDate"`
+		Secure         bool            `json:"secure"`
+		HTTPOnly       bool            `json:"httpOnly"`
+		HTTPOnlySnake  bool            `json:"http_only"`
 	}
 
 	domainMatches := func(dom string) bool {
-		if matchDomain == "" || strings.TrimSpace(dom) == "" {
+		if len(matchDomains) == 0 || strings.TrimSpace(dom) == "" {
 			return true
 		}
 		d := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(dom)), ".")
-		m := strings.TrimPrefix(strings.ToLower(matchDomain), ".")
-		return d == m || strings.HasSuffix(d, "."+m)
+		for _, md := range matchDomains {
+			m := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(md)), ".")
+			if m == "" {
+				continue
+			}
+			if d == m || strings.HasSuffix(d, "."+m) {
+				return true
+			}
+		}
+		return false
 	}
 
+	nowUnix := time.Now().Unix()
 	var parsed []dy.Cookie
 	switch {
 	case strings.HasPrefix(s, "["):
@@ -1517,18 +1731,21 @@ func parseDomainCookies(raw, matchDomain, defaultDomain string) ([]dy.Cookie, er
 			if !domainMatches(r.Domain) {
 				continue
 			}
-			exp := r.Expires
+			exp := parseFlexibleCookieExpiryUnix(r.Expires)
 			if exp == 0 {
-				exp = r.ExpirationDate
+				exp = parseFlexibleCookieExpiryUnix(r.ExpirationDate)
+			}
+			if exp > 0 && exp <= nowUnix {
+				continue
 			}
 			parsed = append(parsed, dy.Cookie{
 				Name:     strings.TrimSpace(r.Name),
 				Value:    strings.TrimSpace(r.Value),
 				Domain:   strings.TrimSpace(r.Domain),
 				Path:     strings.TrimSpace(r.Path),
-				Expires:  int64(math.Trunc(exp)),
+				Expires:  exp,
 				Secure:   r.Secure,
-				HTTPOnly: r.HTTPOnly,
+				HTTPOnly: r.HTTPOnly || r.HTTPOnlySnake,
 			})
 		}
 
@@ -1538,14 +1755,14 @@ func parseDomainCookies(raw, matchDomain, defaultDomain string) ([]dy.Cookie, er
 			Cookies json.RawMessage `json:"cookies"`
 		}
 		if json.Unmarshal([]byte(s), &env) == nil && (env.Cookie != "" || len(bytes.TrimSpace(env.Cookies)) > 0) {
-			if len(bytes.TrimSpace(env.Cookies)) > 0 {
+			if len(bytes.TrimSpace(env.Cookies)) > 0 && !bytes.Equal(bytes.TrimSpace(env.Cookies), []byte("null")) {
 				var innerStr string
 				if json.Unmarshal(env.Cookies, &innerStr) == nil {
-					return parseDomainCookies(innerStr, matchDomain, defaultDomain)
+					return parseDomainCookiesFor(innerStr, matchDomains, defaultDomain)
 				}
-				return parseDomainCookies(string(env.Cookies), matchDomain, defaultDomain)
+				return parseDomainCookiesFor(string(env.Cookies), matchDomains, defaultDomain)
 			}
-			return parseDomainCookies(env.Cookie, matchDomain, defaultDomain)
+			return parseDomainCookiesFor(env.Cookie, matchDomains, defaultDomain)
 		}
 		var flat map[string]string
 		if err := json.Unmarshal([]byte(s), &flat); err != nil {
@@ -1566,7 +1783,7 @@ func parseDomainCookies(raw, matchDomain, defaultDomain string) ([]dy.Cookie, er
 		if strings.TrimSpace(hdr) == "" {
 			return nil, errors.New("未在 cURL 命令中找到 Cookie")
 		}
-		return parseDomainCookies(hdr, matchDomain, defaultDomain)
+		return parseDomainCookiesFor(hdr, matchDomains, defaultDomain)
 
 	default:
 		for line := range strings.SplitSeq(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {

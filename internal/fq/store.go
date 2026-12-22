@@ -858,6 +858,9 @@ func (s *Store) HydrateProgressFromDirectory(bookID string, dir *Directory) bool
 		return false
 	}
 	next := cloneShelfItem(existing)
+	if len(dir.Chapters) > 0 && next.ChapterTotal != len(dir.Chapters) {
+		next.ChapterTotal = len(dir.Chapters)
+	}
 	if next.LastItemID != "" && (next.LastOrder <= 0 || next.LastTitle == "") {
 		if ord, title, ok := lookupDirectoryChapter(dir, next.LastItemID); ok {
 			if next.LastOrder <= 0 && ord > 0 {

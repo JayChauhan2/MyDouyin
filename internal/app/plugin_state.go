@@ -618,6 +618,7 @@ type pluginApp struct {
 	tl            pluginTimeline
 	ui            pluginUIScale
 	noteSegsCache noteSegCache
+	hoverPreview  *pluginHoverPreview
 
 	homeSections  []plugin.FeedSection
 	homeSecIndex  map[string]int
@@ -1192,6 +1193,7 @@ func (a *app) pluginSuspend(id string) {
 			top.readerBook = a.fq.reader.bookID
 			a.pluginCloseReader(p)
 		}
+		a.pluginStopHoverPreview(p)
 		if pl := p.player; pl != nil {
 			if pl.pl.vp != nil && !pl.finished {
 				pl.resume = pl.currentPos()
@@ -2110,11 +2112,7 @@ func (a *app) pluginRefreshAuthFor(p *pluginApp) {
 }
 
 var (
-	curlCookieHeaderSingleRe = regexp.MustCompile(`(?i)(?:-H|--header)\s+'cookie:\s*([^']+)'`)
-	curlCookieHeaderDoubleRe = regexp.MustCompile(`(?i)(?:-H|--header)\s+"cookie:\s*([^"]+)"`)
-	curlCookieFlagSingleRe   = regexp.MustCompile(`(?i)(?:-b|--cookie)\s+'([^']+)'`)
-	curlCookieFlagDoubleRe   = regexp.MustCompile(`(?i)(?:-b|--cookie)\s+"([^"]+)"`)
-	fetchCookieKeyRe         = regexp.MustCompile(`(?i)(?:["']cookie["']|\bcookie)\s*:\s*`)
+	fetchCookieKeyRe = regexp.MustCompile(`(?i)(?:["']cookie["']|\bcookie)\s*:\s*`)
 )
 
 type pluginCookieJSONItem struct {
@@ -2208,6 +2206,14 @@ func parseNetscapeCookies(s string, nowUnix int64) (string, bool) {
 		if len(fields) < 7 {
 			continue
 		}
+		// Netscape cookies.txt columns 1 and 3 are always TRUE/FALSE; avoid
+		// misreading Chrome DevTools Application->Cookies TSV rows as Netscape.
+		flag1 := strings.TrimSpace(fields[1])
+		flag3 := strings.TrimSpace(fields[3])
+		if (!strings.EqualFold(flag1, "true") && !strings.EqualFold(flag1, "false")) ||
+			(!strings.EqualFold(flag3, "true") && !strings.EqualFold(flag3, "false")) {
+			continue
+		}
 		recognized = true
 		if expStr := strings.TrimSpace(fields[4]); expStr != "" {
 			if expFloat, err := strconv.ParseFloat(expStr, 64); err == nil {
@@ -2245,38 +2251,13 @@ func pluginCookieFromInput(raw string) string {
 
 	// 1. Copy as cURL (bash or Windows cmd)
 	if strings.HasPrefix(low, "curl ") || strings.HasPrefix(low, "curl.exe ") {
-		flat := strings.ReplaceAll(s, "\\\r\n", " ")
-		flat = strings.ReplaceAll(flat, "\\\n", " ")
-		flat = strings.ReplaceAll(flat, "^\r\n", " ")
-		flat = strings.ReplaceAll(flat, "^\n", " ")
-		if strings.Contains(flat, `^"`) || strings.HasPrefix(low, "curl.exe ") {
-			flat = strings.NewReplacer(`^"`, `"`, `^&`, `&`, `^;`, `;`, `^=`, `=`, `^|`, `|`, `^^`, `^`).Replace(flat)
-		}
-		for _, re := range []*regexp.Regexp{
-			curlCookieFlagSingleRe,
-			curlCookieFlagDoubleRe,
-			curlCookieHeaderSingleRe,
-			curlCookieHeaderDoubleRe,
-		} {
-			if m := re.FindStringSubmatch(flat); len(m) > 1 {
-				return strings.TrimSpace(m[1])
-			}
-		}
-		for _, line := range strings.Split(s, "\n") {
-			l := strings.TrimSpace(line)
-			if strings.Contains(l, `^"`) {
-				l = strings.NewReplacer(`^"`, `"`, `^&`, `&`, `^;`, `;`, `^=`, `=`, `^|`, `|`, `^^`, `^`).Replace(l)
-			}
-			if idx := strings.Index(strings.ToLower(l), "cookie:"); idx >= 0 {
-				val := strings.TrimSpace(l[idx+len("cookie:"):])
-				val = strings.TrimRight(val, `\"'^ `)
-				val = strings.TrimLeft(val, `"' `)
-				if val != "" {
-					return val
-				}
-			}
-		}
-		return ""
+		return extractCurlCookie(s)
+	}
+
+	// 1b. Copy as PowerShell (Windows Chrome/Edge DevTools)
+	if strings.Contains(low, "invoke-webrequest") || strings.Contains(low, "invoke-restmethod") ||
+		strings.Contains(low, "system.net.cookie") || strings.Contains(low, "webrequestsession") {
+		return extractPowerShellCookie(s)
 	}
 
 	// 2. Copy as fetch / Node.js fetch
@@ -2293,20 +2274,40 @@ func pluginCookieFromInput(raw string) string {
 	} else if strings.HasPrefix(s, "{") {
 		var wrap struct {
 			Cookies []pluginCookieJSONItem `json:"cookies"`
+			Cookie  string                 `json:"cookie"`
 		}
-		if err := json.Unmarshal([]byte(s), &wrap); err == nil && wrap.Cookies != nil {
-			return joinOrderedCookiePairs(wrap.Cookies)
+		if err := json.Unmarshal([]byte(s), &wrap); err == nil {
+			if wrap.Cookies != nil {
+				return joinOrderedCookiePairs(wrap.Cookies)
+			}
+			if c := strings.TrimSpace(wrap.Cookie); c != "" {
+				return c
+			}
 		}
 	}
 
-	// 4. Netscape cookies.txt
+	// 4. Netscape cookies.txt or DevTools Application->Cookies TSV
 	if parsed, ok := parseNetscapeCookies(s, time.Now().Unix()); ok {
 		return parsed
 	}
+	if parsed, ok := parseDevToolsCookiesTSV(s); ok {
+		return parsed
+	}
 
-	// 5. Raw Cookie header or k=v; ...
+	// 5. Multi-line HTTP Request Headers block (e.g. DevTools Headers copy)
+	if strings.Contains(s, "\n") {
+		if h := extractMultilineHeaderCookie(s); h != "" {
+			return h
+		}
+	}
+
+	// 6. Raw Cookie header or k=v; ...
 	if len(s) >= len("cookie:") && strings.EqualFold(s[:len("cookie:")], "cookie:") {
-		return strings.TrimSpace(s[len("cookie:"):])
+		s = strings.TrimSpace(s[len("cookie:"):])
+	}
+	if (strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`)) ||
+		(strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`)) {
+		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
 	return s
 }

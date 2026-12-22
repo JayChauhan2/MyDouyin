@@ -1685,9 +1685,15 @@ func (c *Client) getJSON(path, extra string, v interface{ code() int }) error {
 }
 
 // getJSONOrPage is getJSON that asks the app's page (pageGet) when the client
-// is answered empty, or held back for Douyin's verification while reads go
-// through the page (onPage).
+// is answered empty, refused by Douyin's gateway for a signed-in login lacking
+// page cookies (e.g. Android WebView sign-in without UIFID, #862/#1324), or
+// held back for Douyin's verification while reads go through the page (onPage).
 func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error {
+	_, err := c.getJSONOrPageTracked(path, q, v)
+	return err
+}
+
+func (c *Client) getJSONOrPageTracked(path, q string, v interface{ code() int }) (usedPage bool, err error) {
 	l := c.requestCookies()
 	b, err := c.callWithLogin(l, "GET", path, q, "")
 	_, forbidden := errors.AsType[*VideoForbiddenError](err)
@@ -1697,22 +1703,25 @@ func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error 
 	verified := c.web != nil && c.onPage()
 	switch {
 	case verified && (blocked || empty):
+		usedPage = true
 		b, err = c.pageGet(path, q)
-	case gateway && c.web != nil:
+	case (gateway || (forbidden && hasLoggedInOrTicketGuardCookie(l.cookie))) && c.web != nil:
 		// The gateway refuses a login whose cookies lack what the official
 		// page adds (UIFID on an Android WebView sign-in, #862); the page
 		// signs and sends its own cookies.
+		usedPage = true
 		b, err = c.pageGet(path, q)
 	case path == videoDetailPath && (blocked || empty) && !hasLoggedInOrTicketGuardCookie(l.cookie):
 		c.refreshAnonymous(l)
 		b, err = c.callWithLogin(c.cookies(), "GET", path, q, "")
 	case empty && c.web != nil:
+		usedPage = true
 		b, err = c.pageGet(path, q)
 	}
 	if err == nil && path == videoDetailPath && len(b) == 0 {
-		return ErrVerify
+		return usedPage, ErrVerify
 	}
-	return decodeReply(path, b, err, v)
+	return usedPage, decodeReply(path, b, err, v)
 }
 
 // callJSON calls an endpoint with a form body, if any, and decodes the reply into v.
@@ -2879,31 +2888,33 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		}
 		defer func() { err = heldBack(err, path, q) }()
 		var b []byte
+		usedPage := false
 		for try := 0; try < 2 && len(b) == 0; try++ {
 			if c.onPage() {
 				var err error
 				if b, err = c.pageGet(path, q); err != nil {
 					return nil, false, err
 				}
+				usedPage = true
 				break
 			}
 			h, err := c.guardHeaders(path, c.now())
 			if err == nil {
 				if b, err = c.call("GET", path, q, "", h); err != nil {
-					if !errors.Is(err, ErrVerify) || c.web == nil {
+					_, gateway := errors.AsType[*GatewayForbiddenError](err)
+					if (!errors.Is(err, ErrVerify) && !gateway) || c.web == nil {
 						return nil, false, err
 					}
 					// Douyin holds back every reply the client asks once it wants
 					// its verification (2026-12-06: 6 of 6, verifyFp or not), and
-					// gives them to the page that passed it, in this run or one
-					// before: the page is asked, and only held back there too is
-					// it ErrVerify, the verification shown (#256). A captcha
-					// that comes up in the hidden page is no harm: pageGet tells
-					// it, and verify shows a page of its own.
-					c.KeepReplyPage()
+					// refuses logins lacking UIFID with 403 (#862), while giving
+					// them to the page that passed it: the page is asked, and only
+					// held back there too is it ErrVerify, the verification shown
+					// (#256, #1325). KeepReplyPage is set only once the page answers.
 					if b, err = c.pageGet(path, q); err != nil {
 						return nil, false, err
 					}
+					usedPage = true
 					break
 				}
 			} else if !errors.Is(err, errNoGuard) {
@@ -2912,10 +2923,10 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			if len(b) == 0 && try == 0 {
 				if err := c.RefreshGuard(); err != nil {
 					if c.web != nil {
-						c.KeepReplyPage()
 						if b, err = c.pageGet(path, q); err != nil {
 							return nil, false, err
 						}
+						usedPage = true
 						break
 					}
 					return nil, false, err
@@ -2923,26 +2934,33 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			}
 		}
 		if len(b) == 0 && c.web != nil {
-			c.KeepReplyPage()
 			var err error
 			if b, err = c.pageGet(path, q); err != nil {
 				return nil, false, err
 			}
+			usedPage = true
 		}
 		if len(b) == 0 {
 			return nil, false, errors.New("抖音没给回复，可能要重新扫码登录")
 		}
 		var r struct {
 			status
-			List    []comment `json:"comments"`
-			Cursor  int       `json:"cursor"`
-			HasMore int       `json:"has_more"`
+			List       []comment       `json:"comments"`
+			Cursor     int             `json:"cursor"`
+			HasMore    int             `json:"has_more"`
+			VerifyData json.RawMessage `json:"verify_data"`
 		}
 		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, false, fmt.Errorf("dy: %s: %w", path, err)
 		}
+		if hasVerifyData(r.VerifyData) || r.Code == 2154 {
+			return nil, false, ErrVerify
+		}
 		if r.Code != 0 {
 			return nil, false, fmt.Errorf("dy: %s: status %d", path, r.Code)
+		}
+		if usedPage {
+			c.KeepReplyPage()
 		}
 		out := make([]Comment, len(r.List))
 		for i, x := range r.List {
@@ -2952,6 +2970,16 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		cursor = r.Cursor
 		return out, more, nil
 	})
+}
+
+func hasVerifyData(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	switch s {
+	case "", "null", `""`, "false", "0", "{}", "[]":
+		return false
+	default:
+		return true
+	}
 }
 
 // Tab is a category of 精选, as its row of tabs names them.
@@ -3497,12 +3525,28 @@ func (c *Client) Video(id string) (Video, error) {
 		}
 		return v, nil
 	}
-	var r struct {
+	type detailResp struct {
 		status
 		Aweme *aweme `json:"aweme_detail"`
 	}
-	if err := c.getJSONOrPage(videoDetailPath, "aweme_id="+id, &r); err != nil {
-		return Video{}, err
+	q := "aweme_id=" + url.QueryEscape(id)
+	var r detailResp
+	usedPage, err := c.getJSONOrPageTracked(videoDetailPath, q, &r)
+	if !usedPage && c.web != nil && hasLoggedInOrTicketGuardCookie(c.cookies().cookie) {
+		_, forbidden := errors.AsType[*VideoForbiddenError](err)
+		if (err == nil && r.Aweme == nil) || (err != nil && !errors.Is(err, ErrVerify) && !forbidden) {
+			if pb, perr := c.pageGet(videoDetailPath, q); perr == nil {
+				var pr detailResp
+				if decodeReply(videoDetailPath, pb, nil, &pr) == nil && pr.Aweme != nil {
+					r, err = pr, nil
+				}
+			} else if errors.Is(perr, ErrVerify) {
+				err = perr
+			}
+		}
+	}
+	if err != nil {
+		return Video{}, heldBack(err, videoDetailPath, q)
 	}
 	if r.Aweme == nil {
 		return Video{}, fmt.Errorf("dy: video %s not found", id)
@@ -4163,21 +4207,32 @@ func (c *Client) LiveRoomsContext(ctx context.Context) Pager[Video] {
 // Image fetches a picture Douyin serves (a cover, an avatar), whose CDN wants
 // the page's Referer as its videos' does.
 func (c *Client) Image(u string) ([]byte, error) {
-	req, err := http.NewRequest("GET", u, nil)
+	return c.FetchMedia(context.Background(), u, 8<<20)
+}
+
+// FetchMedia downloads a Douyin CDN media asset (cover or direct DM video)
+// using the client's transport and required Referer/User-Agent headers.
+func (c *Client) FetchMedia(ctx context.Context, u string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Referer", "https://www.douyin.com/")
-	resp, err := c.http.Do(req)
+	var tr http.RoundTripper
+	if c.http != nil {
+		tr = c.http.Transport
+	}
+	client := &http.Client{Timeout: 60 * time.Second, Transport: tr}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("dy: image %s", resp.Status)
+		return nil, fmt.Errorf("dy: media %s", resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
 // Download saves a video to dst, telling progress, when not nil, how much

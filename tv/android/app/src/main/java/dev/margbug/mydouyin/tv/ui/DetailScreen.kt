@@ -60,6 +60,7 @@ import dev.margbug.mydouyin.tv.ui.phone.CommentTarget
 import dev.margbug.mydouyin.tv.ui.phone.CommentsController
 import dev.margbug.mydouyin.tv.ui.phone.PhoneCommentsSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDetailScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneZhihuDetailScreen
 import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
@@ -105,6 +106,10 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
     val isTv = LocalIsTv.current
     var episodesReversed by rememberSaveable(ui.card.source.id, ui.card.id, ui.routeId) { mutableStateOf(false) }
     if (!isTv) {
+        if (vm.isFeedLayoutMode(ui.card.source)) {
+            PhoneZhihuDetailScreen(vm = vm, ui = ui, blocked = blocked)
+            return
+        }
         // A phone keeps the phone page in landscape too; only a tablet gets the wide layout.
         if (LocalTouchLayout.current == TouchLayout.Phone) {
             PhoneDetailScreen(

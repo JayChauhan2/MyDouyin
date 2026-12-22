@@ -691,3 +691,132 @@ func TestCompanionSyncPreservesTTSConfigOnDisk(t *testing.T) {
 		t.Fatalf("tts not restored on offline snapshot switch: %+v", doc)
 	}
 }
+
+func TestCompanionTwitterSyncAndNonDestructivePluginAuthMerge(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	twSessA := `{"is_authenticated":true,"cookies":[{"name":"auth_token","value":"tw-tok-A","domain":"x.com","path":"/","from_import":true},{"name":"ct0","value":"tw-ct0-A","domain":"x.com","path":"/","from_import":true}]}`
+	insSessA := `{"is_authenticated":true,"cookies":[{"name":"sessionid","value":"ig-sess-A","domain":"instagram.com","path":"/","from_import":true}]}`
+	embySecA := `{"emby_active_token":"emby-tok-A"}`
+	twSessD := `{"is_authenticated":true,"cookies":[{"name":"auth_token","value":"tw-tok-D","domain":"x.com","path":"/","from_import":true},{"name":"ct0","value":"tw-ct0-D","domain":"x.com","path":"/","from_import":true}]}`
+
+	srvA := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "Desktop-A"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{Path: "Douyin/bilibili-session.json", Data: []byte(`{"SESSDATA":"bili-A"}`)},
+				{Path: "Douyin/twitter-session.json", Data: []byte(twSessA)},
+				{Path: "Douyin/ins-session.json", Data: []byte(insSessA)},
+				{Path: "Douyin/emby-secrets.json", Data: []byte(embySecA)},
+			}}, nil
+		},
+	})
+	if err := srvA.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srvA.Close()
+
+	// Companion B has NO plugin auth files (simulates Docker companion before Twitter is configured).
+	srvB := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "Docker-NoTwitter"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{Path: "Douyin/settings.json", Data: []byte(`{"tiktokRegion":"JP"}`)},
+			}}, nil
+		},
+	})
+	if err := srvB.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srvB.Close()
+
+	// Companion C exports unauthenticated guest-only Twitter cookies and empty Emby secrets.
+	srvC := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "Desktop-GuestOnly"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{Path: "Douyin/twitter-session.json", Data: []byte(`{"is_authenticated":false,"cookies":[{"name":"guest_id","value":"guest-123","domain":"x.com"}]}`)},
+				{Path: "Douyin/emby-secrets.json", Data: []byte(`{}`)},
+			}}, nil
+		},
+	})
+	if err := srvC.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srvC.Close()
+
+	// Companion D exports fresh authenticated Twitter cookies.
+	srvD := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "Docker-WithTwitter"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{Path: "Douyin/twitter-session.json", Data: []byte(twSessD)},
+			}}, nil
+		},
+	})
+	if err := srvD.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer srvD.Close()
+
+	c := startCore(t, Config{DeviceID: "phone-tw-1323", DeviceName: "Phone"})
+	events := dialWS(t, c, "/api/v1/events")
+
+	pairAndWait := func(srv *companion.Server) {
+		t.Helper()
+		code, _ := srv.NewCode()
+		if st := call(t, c, "POST", "/api/v1/companion/pair", map[string]any{"host": "127.0.0.1", "port": srv.Port(), "code": code}, nil); st != http.StatusOK {
+			t.Fatalf("pair: %d", st)
+		}
+		_ = readEvent(t, events, EvToast)
+	}
+
+	// 1. Pair with Desktop-A -> Twitter, Ins, and Emby credentials land on phone.
+	pairAndWait(srvA)
+	for rel, want := range map[string]string{
+		"twitter-session.json": "tw-tok-A",
+		"ins-session.json":     "ig-sess-A",
+		"emby-secrets.json":    "emby-tok-A",
+	} {
+		got, err := os.ReadFile(filepath.Join(c.env.profileDir, rel))
+		if err != nil || !strings.Contains(string(got), want) {
+			t.Fatalf("after A: %s = (%q, %v), want %q", rel, got, err, want)
+		}
+	}
+
+	// Simulate an older client _applied.json manifest that listed plugin sessions in ManagedFiles.
+	if err := c.saveAppliedManifest(appliedCompanionManifest{
+		PeerID:       "legacy-a",
+		ManagedFiles: []string{"Douyin/bilibili-session.json", "Douyin/twitter-session.json", "Douyin/ins-session.json", "Douyin/emby-secrets.json"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Pair with Docker-NoTwitter -> existing local plugin auth must NOT be wiped,
+	// while non-plugin bilibili-session.json still follows stale cleanup.
+	pairAndWait(srvB)
+	for rel, want := range map[string]string{
+		"twitter-session.json": "tw-tok-A",
+		"ins-session.json":     "ig-sess-A",
+		"emby-secrets.json":    "emby-tok-A",
+	} {
+		got, err := os.ReadFile(filepath.Join(c.env.profileDir, rel))
+		if err != nil || !strings.Contains(string(got), want) {
+			t.Fatalf("after B (no twitter): %s = (%q, %v), want preserved %q", rel, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(c.env.profileDir, "bilibili-session.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected core bilibili-session.json to still be cleaned as stale: %v", err)
+	}
+
+	// 3. Pair with Desktop-GuestOnly -> guest-only twitter session and empty emby secrets must NOT clobber local auth.
+	pairAndWait(srvC)
+	if got, err := os.ReadFile(filepath.Join(c.env.profileDir, "twitter-session.json")); err != nil || !strings.Contains(string(got), "tw-tok-A") {
+		t.Fatalf("guest-only companion overwrote local twitter login: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(c.env.profileDir, "emby-secrets.json")); err != nil || !strings.Contains(string(got), "emby-tok-A") {
+		t.Fatalf("empty emby secrets overwrote local emby secrets: %q, %v", got, err)
+	}
+
+	// 4. Pair with Docker-WithTwitter -> fresh authenticated Twitter cookies update local session cleanly.
+	pairAndWait(srvD)
+	if got, err := os.ReadFile(filepath.Join(c.env.profileDir, "twitter-session.json")); err != nil || !strings.Contains(string(got), "tw-tok-D") || !strings.Contains(string(got), "tw-ct0-D") {
+		t.Fatalf("authenticated Docker companion did not update twitter session: %q, %v", got, err)
+	}
+}

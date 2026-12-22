@@ -707,6 +707,40 @@ func hgUnfinishedView(g hgSeasonGroup[hgTrackEntry]) hgSeasonGroup[hgTrackEntry]
 	return g
 }
 
+// hgFinishedView is g as 已看完 lists it: only the seasons watched through to
+// their last episode, its card speaking for the one it showed if that is done,
+// else the one last watched of them (#1315). Returns ok=false when no season
+// in g is finished yet.
+func hgFinishedView(g hgSeasonGroup[hgTrackEntry]) (hgSeasonGroup[hgTrackEntry], bool) {
+	var done []hgSeasonMember[hgTrackEntry]
+	for _, m := range g.All {
+		if hgSeriesDone(m.Item.WatchEntry) {
+			done = append(done, m)
+		}
+	}
+	if len(done) == 0 {
+		return hgSeasonGroup[hgTrackEntry]{}, false
+	}
+	if len(done) == len(g.All) {
+		return g, true
+	}
+	pick := 0
+	for i, m := range done {
+		if m.IsPrimary {
+			pick = i
+			break
+		}
+		if m.Item.UpdatedAt.After(done[pick].Item.UpdatedAt) {
+			pick = i
+		}
+	}
+	for i := range done {
+		done[i].IsPrimary = i == pick
+	}
+	g.Primary, g.Members = done[pick], done
+	return g, true
+}
+
 // hgPartWay tells that e stopped where there is more to watch: before its
 // last episode, or part way into that one.
 func hgPartWay(e hg.WatchEntry) bool {
@@ -786,23 +820,34 @@ func hgOrderTrackUnwatchedFirst(groups []hgSeasonGroup[hgTrackEntry]) []hgSeason
 	return append(out, done...)
 }
 
-// hgSplitTrack folds entries into dramas, then files each drama, its seasons
-// together, under 全部 / 未看完 / 已看完, under 已看完 once every season is
-// (hgGroupDone), and under 有更新 when a season of it has an update (#978):
-// grouped after the split, a drama part watched showed its seasons apart,
-// one under each. The counts stay entries: the seasons each watched pill
-// lists (hgUnfinishedView under 未看完), the updated ones under 有更新.
+// hgSplitTrack folds entries into dramas, then files each drama's unfinished
+// seasons under 未看完 (hgUnfinishedView) and its finished seasons under 已看完
+// (hgFinishedView), and updated ones under 有更新 (#978, #1107, #1315). Keeping
+// finished seasons in 已看完 even when another season of the same drama (such
+// as an unfollowed later season in 最近观看 or an unstarted followed season in
+// 我的追剧) is unfinished preserves len(未看完)+len(已看完) == len(全部) and keeps
+// watched counts consistent between 我的追剧 and 最近观看.
 func hgSplitTrack(entries []hgTrackEntry) (split [4][]hgTrackEntry, groups [4][]hgSeasonGroup[hgTrackEntry]) {
 	all := hgGroupTrackEntries(entries)
 	split[0], groups[0] = entries, all
 	for _, g := range all {
-		i, view := 2, g
-		if !hgGroupDone(g) {
-			i, view = 1, hgUnfinishedView(g)
-		}
-		groups[i] = append(groups[i], view)
-		for _, m := range view.Members {
-			split[i] = append(split[i], m.Item)
+		if hgGroupDone(g) {
+			groups[2] = append(groups[2], g)
+			for _, m := range g.Members {
+				split[2] = append(split[2], m.Item)
+			}
+		} else {
+			unfin := hgUnfinishedView(g)
+			groups[1] = append(groups[1], unfin)
+			for _, m := range unfin.Members {
+				split[1] = append(split[1], m.Item)
+			}
+			if done, ok := hgFinishedView(g); ok {
+				groups[2] = append(groups[2], done)
+				for _, m := range done.Members {
+					split[2] = append(split[2], m.Item)
+				}
+			}
 		}
 		updated := false
 		for _, m := range g.Members {
@@ -820,8 +865,15 @@ func hgSplitTrack(entries []hgTrackEntry) (split [4][]hgTrackEntry, groups [4][]
 
 // hgTrackResume is the season 继续观看 plays: a later season under way not
 // followed (#937), the one under way, the first left to watch otherwise.
+// Checks Members first, then falls back to All so a partially-watched drama
+// card shown under 已看完 still resumes the unfinished season (#1315).
 func hgTrackResume(g hgSeasonGroup[hgTrackEntry]) hgTrackEntry {
 	for _, m := range g.Members {
+		if hgPartWay(m.Item.next) {
+			return m.Item.resumeEntry()
+		}
+	}
+	for _, m := range g.All {
 		if hgPartWay(m.Item.next) {
 			return m.Item.resumeEntry()
 		}
@@ -834,7 +886,17 @@ func hgTrackResume(g hgSeasonGroup[hgTrackEntry]) hgTrackEntry {
 			return m.Item
 		}
 	}
+	for _, m := range g.All {
+		if hgPartWay(m.Item.WatchEntry) {
+			return m.Item
+		}
+	}
 	for _, m := range g.Members {
+		if !hgSeriesDone(m.Item.WatchEntry) {
+			return m.Item
+		}
+	}
+	for _, m := range g.All {
 		if !hgSeriesDone(m.Item.WatchEntry) {
 			return m.Item
 		}

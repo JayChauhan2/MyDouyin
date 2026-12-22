@@ -485,7 +485,7 @@ private fun PagedChapterBody(
     val endFooterStyle = remember(noticeBaseStyle, readerInkDim) {
         noticeBaseStyle.copy(color = readerInkDim)
     }
-    val endFooterText = if (ch.nextId.isEmpty()) "全书完" else "本章完 · 再翻一页进入下一章"
+    val endFooterText = readerEndFooterText(ch, isPaged = true)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val listPadPx = with(density) { listPadDp.roundToPx() }
@@ -497,6 +497,8 @@ private fun PagedChapterBody(
             ch.title,
             ch.notice,
             ch.locked,
+            ch.nextId,
+            ch.bookStatus,
             ch.paragraphs,
             ch.images,
             contentWidthPx,
@@ -905,14 +907,33 @@ private fun ScrollChapterBody(
             }
         }
         item("end") {
-            Text(
-                if (ch.nextId.isEmpty()) "全书完" else "本章完 · 继续翻页进入下一章",
-                style = MaterialTheme.typography.bodyMedium,
-                color = readerInkDim,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-            )
+            Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    readerEndFooterText(ch, isPaged = false),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = readerInkDim,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (ch.nextId.isEmpty() && ch.bookStatus != "已完结" && r.book.source == Mode.FANQIE) {
+                    Text(
+                        "检查新章节",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { vm.checkReaderUpdates(advanceToNext = true) }
+                            .padding(vertical = 4.dp),
+                    )
+                }
+            }
         }
     }
+}
+
+internal fun readerEndFooterText(ch: ReadChapter, isPaged: Boolean): String = when {
+    ch.nextId.isNotEmpty() -> if (isPaged) "本章完 · 再翻一页进入下一章" else "本章完 · 继续翻页进入下一章"
+    ch.bookStatus == "已完结" -> "全书完"
+    else -> if (isPaged) "已读到最新章节 · 再翻一页检查更新" else "已读到最新章节"
 }
 
 internal fun classifyPhoneReaderTap(x: Float, width: Float): ReaderTapZone = when {
@@ -1005,7 +1026,8 @@ private fun PhonePageTurn(
                     val step = if (travel < 0) 1 else -1
                     val commit = if (horizontal) commitReaderDrag(dx, velocity.calculateVelocity().x, width, flingSpeed)
                         else abs(dy) >= verticalThreshold
-                    if (!cancelled && commit && available(step)) {
+                    val canCheckUpdate = step > 0 && !available(1) && chapter.bookStatus != "已完结"
+                    if (!cancelled && commit && (available(step) || canCheckUpdate)) {
                         vm.turnPage(step)
                     } else if (offset != 0f) {
                         settling = true

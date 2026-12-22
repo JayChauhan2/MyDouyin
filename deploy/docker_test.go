@@ -313,7 +313,7 @@ func TestDockerComposeAndGuideInvariants(t *testing.T) {
 		"docker run",
 		"ghcr.io/margbug01/mydouyin-companion:latest",
 		"ghcr.nju.edu.cn/margbug01/mydouyin-companion:latest",
-		"https://dl.imclawd.tech/mydouyin/install-companion.sh",
+		"https://mydouyin.pages.dev/mydouyin/install-companion.sh",
 		"openjdk-21-jre-headless",
 		"GOPROXY=https://goproxy.cn,direct",
 		"APT_MIRROR=mirrors.tuna.tsinghua.edu.cn",
@@ -439,7 +439,7 @@ func TestPublishCompanionLinuxDryRunAndInstaller(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/companion-latest.json":
-			rewritten := strings.ReplaceAll(string(rawManifest), "https://dl.imclawd.tech/mydouyin", "http://"+r.Host)
+			rewritten := strings.ReplaceAll(string(rawManifest), "https://mydouyin.pages.dev/mydouyin", "http://"+r.Host)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(rewritten))
 		default:

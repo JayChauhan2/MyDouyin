@@ -490,6 +490,8 @@ struct ReadChapterData: Hashable, Sendable {
     var locked: Bool = false
     var notice: String = ""
     var images: [ReadChapterImage] = []
+    /// "已完结" or "连载中" when the source reports it; empty when unknown (#1319).
+    var bookStatus: String = ""
 }
 
 struct AudioTrackState: Hashable, Sendable {

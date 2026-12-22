@@ -56,6 +56,9 @@ type dyAPI interface {
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
 	Chats() ([]dy.Chat, error)
+	ShareFriends() ([]dy.Sharee, error)
+	ShareTo(v dy.Video, to dy.Sharee, dry bool) error
+	SendDirectMessage(ch dy.Chat, text string) (dy.Message, error)
 }
 
 type dyQRStage int
@@ -1204,7 +1207,7 @@ func (m *dyMode) Emotes(_ context.Context) ([]EmotePackage, error) {
 // app shows the verification and retries (#761). Pointing the user at a
 // desktop or the official app left them nowhere to pass it.
 func (m *dyMode) readErr(err error) error {
-	if ve, ok := errors.AsType[*dy.VerifyError](err); ok && m.e.dyPageHere() {
+	if ve, ok := errors.AsType[*dy.VerifyError](err); ok && m.e != nil && m.e.dyPageHere() {
 		return &Error{
 			Status:  http.StatusServiceUnavailable,
 			Code:    "need_verify",
@@ -1281,6 +1284,9 @@ func (m *dyMode) PostComment(_ context.Context, req CommentPostRequest) (Comment
 
 func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (PlaySession, error) {
 	videoID := req.ID
+	if vidID, ok := strings.CutPrefix(videoID, dmVideoPrefix); ok {
+		return m.playDMVideo(ctx, scope, vidID)
+	}
 	var collection Detail
 	var ep Episode
 	mixID, mix := strings.CutPrefix(req.ID, "mix:")
@@ -1301,7 +1307,10 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	}
 	v, cachedAt, refreshed, err := m.lookupVideo(ctx, videoID)
 	if err != nil {
-		return PlaySession{}, dyErr(err)
+		return PlaySession{}, m.readErr(err)
+	}
+	if v.IsAlbum() {
+		return PlaySession{}, ErrUnsupported("这个作品是图文，暂不支持直接播放")
 	}
 	if v.Live != nil {
 		rid := firstNonEmptyString(v.Live.WebRID, strings.TrimPrefix(cardID(v), "live:"), v.Live.RoomID)

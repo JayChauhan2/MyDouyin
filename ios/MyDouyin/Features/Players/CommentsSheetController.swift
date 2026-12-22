@@ -15,9 +15,11 @@ final class CommentsSheetController: UIViewController {
         var hasMore: Bool = false
         var isLoading: Bool = false
         var errorMessage: String?
+        var verifyChallenge: CoreVerifyChallenge?
         var loadedOnce: Bool = false
         var replyCursorByParent: [String: String] = [:]
         var replyHasMoreByParent: [String: Bool] = [:]
+        var replyVerifyByParent: [String: CoreVerifyChallenge] = [:]
         var loadingRepliesForParent: Set<String> = []
         var collapsedParents: Set<String> = []
     }
@@ -45,6 +47,8 @@ final class CommentsSheetController: UIViewController {
     private var isPosting = false
     private var emotes: [EmotePackageItem] = []
     private var dismissKeyboardTap: UITapGestureRecognizer!
+    /// Optional hook for presenting a local verification challenge (used by tests; defaults to `DouyinVerifyViewController`).
+    var presentVerification: ((_ mode: ModeID, _ challenge: CoreVerifyChallenge, _ onPassed: @escaping @MainActor () -> Void) -> Void)?
 
     /// Modes whose comments the core can post; the compose bar shows for them while the first page loads.
     private static let postableSources: Set<ModeID> = [.douyin, .bili, .tiktok]
@@ -684,6 +688,7 @@ final class CommentsSheetController: UIViewController {
         if !reset, !state.hasMore { return }
         state.isLoading = true
         state.errorMessage = nil
+        state.verifyChallenge = nil
         let cursor = reset ? "" : state.nextCursor
         scopes[scope] = state
 
@@ -723,8 +728,11 @@ final class CommentsSheetController: UIViewController {
                 var next = self.scopes[scope] ?? ScopeState()
                 next.isLoading = false
                 next.errorMessage = PlaybackEngine.message(for: error)
+                if case CoreClientError.server(_, let detail) = error,
+                   let challenge = detail.verify, !challenge.pageUrl.isEmpty {
+                    next.verifyChallenge = challenge
+                }
                 self.scopes[scope] = next
-                _ = self.offerDouyinVerification(for: error) { [weak self] in self?.loadPage(for: scope, reset: reset) }
             }
             guard let self else { return }
             self.refreshHeaderTabs(animated: false)
@@ -736,17 +744,36 @@ final class CommentsSheetController: UIViewController {
         }
     }
 
-    private func expandReplies(for commentId: String) {
+    private func startVerification(_ challenge: CoreVerifyChallenge, onPassed: @escaping @MainActor () -> Void) {
+        if let presentVerification {
+            presentVerification(card.source, challenge, onPassed)
+            return
+        }
+        let verifyVC = DouyinVerifyViewController(
+            mode: card.source,
+            challenge: challenge,
+            store: store,
+            onPassed: onPassed
+        )
+        let nav = UINavigationController(rootViewController: verifyVC)
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
+    }
+
+    private func expandReplies(for commentId: String, allowExpiredRetry: Bool = true) {
         let scope = activeScope
         var state = scopes[scope] ?? ScopeState()
         if state.collapsedParents.contains(commentId) {
             state.collapsedParents.remove(commentId)
             scopes[scope] = state
-            reloadCommentRow(commentId)
-            return
+            if let existing = state.comments.first(where: { $0.id == commentId }), !existing.replies.isEmpty {
+                reloadCommentRow(commentId)
+                return
+            }
         }
         guard !state.loadingRepliesForParent.contains(commentId) else { return }
         state.loadingRepliesForParent.insert(commentId)
+        state.replyVerifyByParent.removeValue(forKey: commentId)
         scopes[scope] = state
         reloadCommentRow(commentId)
 
@@ -761,20 +788,66 @@ final class CommentsSheetController: UIViewController {
                 guard !Task.isCancelled else { return }
                 var next = self.scopes[scope] ?? ScopeState()
                 if let idx = next.comments.firstIndex(where: { $0.id == commentId }) {
-                    let existing = Set(next.comments[idx].replies.map(\.id))
-                    let mapped = page.items.map(\.asReply).filter { !existing.contains($0.id) }
+                    var existing = Set(next.comments[idx].replies.map(\.id))
+                    let mapped = page.items.enumerated().compactMap { offset, item -> CommentReplyItem? in
+                        let base = item.asReply
+                        let reply: CommentReplyItem
+                        if base.id.isEmpty {
+                            reply = CommentReplyItem(
+                                id: "\(commentId)-r-\(next.comments[idx].replies.count + offset)",
+                                author: base.author,
+                                text: base.text,
+                                timeText: base.timeText,
+                                avatarURL: base.avatarURL,
+                                avatarMood: base.avatarMood,
+                                replyTo: base.replyTo,
+                                location: base.location,
+                                likeCount: base.likeCount,
+                                liked: base.liked,
+                                imageURLs: base.imageURLs,
+                                segments: base.segments
+                            )
+                        } else {
+                            reply = base
+                        }
+                        guard existing.insert(reply.id).inserted else { return nil }
+                        return reply
+                    }
                     next.comments[idx].replies.append(contentsOf: mapped)
                     next.comments[idx].replyCount = max(next.comments[idx].replyCount, next.comments[idx].replies.count)
                 }
                 next.replyCursorByParent[commentId] = page.nextCursor
                 next.replyHasMoreByParent[commentId] = page.hasMore && !page.nextCursor.isEmpty
+                next.replyVerifyByParent.removeValue(forKey: commentId)
                 next.loadingRepliesForParent.remove(commentId)
                 self.scopes[scope] = next
             } catch {
+                guard !(error is CancellationError) else {
+                    var next = self.scopes[scope] ?? ScopeState()
+                    next.loadingRepliesForParent.remove(commentId)
+                    self.scopes[scope] = next
+                    if scope == self.activeScope { self.reloadCommentRow(commentId) }
+                    return
+                }
+                if case CoreClientError.server(_, let detail) = error,
+                   detail.code == "cursor_expired", !cursor.isEmpty, allowExpiredRetry {
+                    var next = self.scopes[scope] ?? ScopeState()
+                    next.replyCursorByParent.removeValue(forKey: commentId)
+                    next.loadingRepliesForParent.remove(commentId)
+                    self.scopes[scope] = next
+                    if scope == self.activeScope {
+                        self.expandReplies(for: commentId, allowExpiredRetry: false)
+                    }
+                    return
+                }
                 var next = self.scopes[scope] ?? ScopeState()
                 next.loadingRepliesForParent.remove(commentId)
-                self.scopes[scope] = next
-                if !self.offerDouyinVerification(for: error, retry: { [weak self] in self?.expandReplies(for: commentId) }) {
+                if case CoreClientError.server(_, let detail) = error,
+                   let challenge = detail.verify, !challenge.pageUrl.isEmpty {
+                    next.replyVerifyByParent[commentId] = challenge
+                    self.scopes[scope] = next
+                } else {
+                    self.scopes[scope] = next
                     ToastPresenter.show(PlaybackEngine.message(for: error), in: self)
                 }
             }
@@ -782,29 +855,6 @@ final class CommentsSheetController: UIViewController {
                 self.reloadCommentRow(commentId)
             }
         }
-    }
-
-    /// Offers Douyin's verification for a read it held back, then runs `retry` once it is passed.
-    private func offerDouyinVerification(for error: Error, retry: @escaping () -> Void) -> Bool {
-        guard case .server(_, let detail) = error as? CoreClientError,
-              detail.code == "need_verify", let challenge = detail.verify,
-              WebLoginSite.matching(challenge.pageUrl) == .douyin, !challenge.probeUrl.isEmpty,
-              presentedViewController == nil, viewIfLoaded?.window != nil else { return false }
-        let alert = UIAlertController(
-            title: "抖音需要验证",
-            message: "按页面里的提示完成验证，通过后会自动关闭并重新加载。",
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "去验证", style: .default) { [weak self] _ in
-            guard let self else { return }
-            let page = DouyinVerificationViewController(challenge: challenge, store: self.store, onPassed: retry)
-            let nav = UINavigationController(rootViewController: page)
-            nav.modalPresentationStyle = .fullScreen
-            self.present(nav, animated: true)
-        })
-        present(alert, animated: true)
-        return true
     }
 
     private func collapseReplies(for commentId: String) {
@@ -859,7 +909,9 @@ final class CommentsSheetController: UIViewController {
     }
 
     private func reloadCommentRow(_ commentId: String) {
-        if let row = displayedComments.firstIndex(where: { $0.id == commentId }) {
+        let rows = displayedComments
+        if let row = rows.firstIndex(where: { $0.id == commentId }),
+           tableView.numberOfRows(inSection: 0) == rows.count {
             UIView.performWithoutAnimation {
                 tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
             }
@@ -909,7 +961,21 @@ final class CommentsSheetController: UIViewController {
             label.textAlignment = .center
             label.numberOfLines = 0
             stack.addArrangedSubview(label)
-            if state.errorMessage != nil {
+            if let challenge = state.verifyChallenge {
+                var cfg = UIButton.Configuration.filled()
+                cfg.baseBackgroundColor = accentColor
+                cfg.baseForegroundColor = Theme.accentOnFillInk(for: card.source)
+                cfg.cornerStyle = .capsule
+                cfg.title = "去验证"
+                let verifyBtn = UIButton(configuration: cfg)
+                let scope = activeScope
+                verifyBtn.addAction(UIAction { [weak self] _ in
+                    self?.startVerification(challenge) { [weak self] in
+                        self?.loadPage(for: scope, reset: true)
+                    }
+                }, for: .touchUpInside)
+                stack.addArrangedSubview(verifyBtn)
+            } else if state.errorMessage != nil {
                 var cfg = UIButton.Configuration.filled()
                 cfg.baseBackgroundColor = accentColor
                 cfg.baseForegroundColor = Theme.accentOnFillInk(for: card.source)
@@ -1042,6 +1108,7 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
         let serverMore = state.replyHasMoreByParent[item.id] ?? (item.replyCount > item.replies.count)
         let canExpandMore = isCollapsed || serverMore
         let canCollapse = !isCollapsed && !item.replies.isEmpty
+        let verifyChallenge = state.replyVerifyByParent[item.id]
         cell.configure(
             item: item,
             source: card.source,
@@ -1051,6 +1118,7 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
             isLoadingReplies: isLoadingReplies,
             canExpandMore: canExpandMore,
             canCollapse: canCollapse,
+            verifyChallenge: verifyChallenge,
             onReply: { [weak self] in
                 guard let self, self.showsCompose else { return }
                 self.setReplyTarget(ReplyTarget(parent: item, replyToReplyId: nil, recipientName: item.author))
@@ -1062,7 +1130,14 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
             onToggleLike: { [weak self] in self?.toggleLike(commentId: item.id) },
             onToggleReplyLike: { [weak self] replyId in self?.toggleReplyLike(commentId: item.id, replyId: replyId) },
             onExpandMore: { [weak self] in self?.expandReplies(for: item.id) },
-            onCollapse: { [weak self] in self?.collapseReplies(for: item.id) }
+            onCollapse: { [weak self] in self?.collapseReplies(for: item.id) },
+            onVerify: verifyChallenge.map { challenge in
+                { [weak self] in
+                    self?.startVerification(challenge) { [weak self] in
+                        self?.expandReplies(for: item.id)
+                    }
+                }
+            }
         )
         cell.onOpenImage = { [weak self] index in
             self?.present(ImageGalleryViewController(urls: item.imageURLs, startIndex: index), animated: true)
@@ -1145,6 +1220,7 @@ private final class DouyinCommentCell: UITableViewCell {
     private let repliesControlsRow = UIStackView()
     private let expandLine = UIView()
     private let expandButton = UIButton(type: .custom)
+    private let verifyButton = UIButton(type: .custom)
     private let collapseButton = UIButton(type: .custom)
 
     private var configuredItemId = ""
@@ -1154,6 +1230,7 @@ private final class DouyinCommentCell: UITableViewCell {
     private var onToggleReplyLike: ((String) -> Void)?
     private var onExpandMore: (() -> Void)?
     private var onCollapse: (() -> Void)?
+    private var onVerify: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -1180,6 +1257,7 @@ private final class DouyinCommentCell: UITableViewCell {
         onToggleReplyLike = nil
         onExpandMore = nil
         onCollapse = nil
+        onVerify = nil
         onOpenImage = nil
         onOpenReplyImages = nil
         onOpenLink = nil
@@ -1288,6 +1366,14 @@ private final class DouyinCommentCell: UITableViewCell {
         expandButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 4)
         expandButton.addTarget(self, action: #selector(handleExpand), for: .touchUpInside)
 
+        verifyButton.setTitle("去验证", for: .normal)
+        verifyButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        verifyButton.contentEdgeInsets = UIEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
+        verifyButton.layer.cornerRadius = 11
+        verifyButton.clipsToBounds = true
+        verifyButton.isHidden = true
+        verifyButton.addTarget(self, action: #selector(handleVerify), for: .touchUpInside)
+
         collapseButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
         collapseButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
         collapseButton.addTarget(self, action: #selector(handleCollapse), for: .touchUpInside)
@@ -1296,10 +1382,12 @@ private final class DouyinCommentCell: UITableViewCell {
         repliesControlsRow.alignment = .center
         repliesControlsRow.spacing = 8
         repliesControlsRow.addArrangedSubview(expandLine)
+        repliesControlsRow.addArrangedSubview(verifyButton)
         repliesControlsRow.addArrangedSubview(expandButton)
         repliesControlsRow.addArrangedSubview(collapseButton)
         repliesControlsRow.addArrangedSubview(UIView())
         repliesControlsRow.setCustomSpacing(16, after: expandButton)
+        repliesControlsRow.setCustomSpacing(16, after: verifyButton)
 
         mainStack.addArrangedSubview(authorRow)
         mainStack.addArrangedSubview(bodyLabel)
@@ -1333,12 +1421,14 @@ private final class DouyinCommentCell: UITableViewCell {
         isLoadingReplies: Bool,
         canExpandMore: Bool,
         canCollapse: Bool,
+        verifyChallenge: CoreVerifyChallenge?,
         onReply: @escaping () -> Void,
         onReplyToReply: @escaping (CommentReplyItem) -> Void,
         onToggleLike: @escaping () -> Void,
         onToggleReplyLike: @escaping (String) -> Void,
         onExpandMore: @escaping () -> Void,
-        onCollapse: @escaping () -> Void
+        onCollapse: @escaping () -> Void,
+        onVerify: (() -> Void)?
     ) {
         configuredItemId = item.id
         self.onReply = onReply
@@ -1347,6 +1437,7 @@ private final class DouyinCommentCell: UITableViewCell {
         self.onToggleReplyLike = onToggleReplyLike
         self.onExpandMore = onExpandMore
         self.onCollapse = onCollapse
+        self.onVerify = onVerify
 
         avatarView.configure(name: item.author, mood: item.avatarMood, fontSize: 14, avatarURL: item.avatarURL)
         authorLabel.text = item.author
@@ -1393,11 +1484,18 @@ private final class DouyinCommentCell: UITableViewCell {
             repliesContainerStack.addArrangedSubview(makeReplyRow(reply, parentId: item.id, canReply: canReply))
         }
 
-        let showExpand = canExpandMore || isLoadingReplies
+        let showVerify = verifyChallenge != nil && !isLoadingReplies
+        let showExpand = !showVerify && (canExpandMore || isLoadingReplies)
         let showCollapse = canCollapse && !isLoadingReplies
-        repliesControlsRow.isHidden = !showExpand && !showCollapse
+        repliesControlsRow.isHidden = !showVerify && !showExpand && !showCollapse
         expandLine.backgroundColor = Theme.textTertiary.withAlphaComponent(0.35)
+        verifyButton.isHidden = !showVerify
+        if showVerify {
+            verifyButton.setTitleColor(accent, for: .normal)
+            verifyButton.backgroundColor = accent.withAlphaComponent(0.14)
+        }
         expandButton.isHidden = !showExpand
+        expandButton.isEnabled = !isLoadingReplies
         collapseButton.isHidden = !showCollapse
 
         if showExpand {
@@ -1663,6 +1761,7 @@ private final class DouyinCommentCell: UITableViewCell {
     @objc private func handleLike() { onToggleLike?() }
     @objc private func handleExpand() { onExpandMore?() }
     @objc private func handleCollapse() { onCollapse?() }
+    @objc private func handleVerify() { onVerify?() }
 }
 
 @MainActor

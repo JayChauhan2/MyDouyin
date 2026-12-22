@@ -1791,3 +1791,234 @@ func TestTimelineMeDockChannelAndProfileTabs(t *testing.T) {
 		return env.tt.HasText("Alice media tab item.") && strings.HasPrefix(p.top().list, "user_media:")
 	})
 }
+
+func TestTwitterPostURL(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		card   plugin.CatalogCard
+		social *plugin.NoteSocial
+		want   string
+	}{
+		{
+			name: "card handle with @",
+			card: plugin.CatalogCard{ID: "1900000000000000001", AuthorHandle: "@sama"},
+			want: "https://x.com/sama/status/1900000000000000001",
+		},
+		{
+			name:   "social handle overrides empty card handle",
+			card:   plugin.CatalogCard{ID: "1900000000000000002"},
+			social: &plugin.NoteSocial{AuthorHandle: "OpenAI"},
+			want:   "https://x.com/OpenAI/status/1900000000000000002",
+		},
+		{
+			name: "non-numeric author id fallback",
+			card: plugin.CatalogCard{ID: "1900000000000000003", AuthorID: "elonmusk"},
+			want: "https://x.com/elonmusk/status/1900000000000000003",
+		},
+		{
+			name: "numeric author id without handle uses web status fallback",
+			card: plugin.CatalogCard{ID: "1900000000000000004", AuthorID: "44196397"},
+			want: "https://x.com/i/web/status/1900000000000000004",
+		},
+		{
+			name: "no author info uses web status fallback",
+			card: plugin.CatalogCard{ID: "1900000000000000005"},
+			want: "https://x.com/i/web/status/1900000000000000005",
+		},
+		{
+			name: "work_id fallback when id empty",
+			card: plugin.CatalogCard{WorkID: "1900000000000000006", AuthorHandle: "@golang"},
+			want: "https://x.com/golang/status/1900000000000000006",
+		},
+		{
+			name: "already full url preserved",
+			card: plugin.CatalogCard{ID: "https://x.com/sama/status/1900000000000000007"},
+			want: "https://x.com/sama/status/1900000000000000007",
+		},
+		{
+			name: "empty id returns empty",
+			card: plugin.CatalogCard{AuthorHandle: "@sama"},
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := timelinePostURL(tc.card, tc.social); got != tc.want {
+				t.Fatalf("timelinePostURL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTwitterDetailCopyLinkAndContextMenu1322(t *testing.T) {
+	origCopy := copyText
+	var copied []string
+	copyText = func(s string) error {
+		copied = append(copied, s)
+		return nil
+	}
+	t.Cleanup(func() { copyText = origCopy })
+
+	env := newPluginTestEnv(t)
+	var opened []string
+	env.a.openExternalURL = func(raw string) error {
+		opened = append(opened, raw)
+		return nil
+	}
+
+	fake := &fakeTimelinePlugin{
+		signedIn: true,
+		cardsByKey: map[string][]plugin.CatalogCard{
+			"home:home": {
+				{
+					ID:          "1900000000000000101",
+					Title:       "No handle numeric author post",
+					Description: "Feed post without handle for context menu test",
+					ContentKind: plugin.ContentKindGallery,
+					Actors:      []string{"Anon"},
+					AuthorID:    "44196397",
+					TimeText:    "5分钟前",
+				},
+			},
+		},
+		details: map[string]plugin.WorkDetail{
+			"1900000000000000202": {
+				Card: plugin.CatalogCard{
+					ID:           "1900000000000000202",
+					Title:        "Detail tweet headline",
+					Description:  "Detailed Twitter post body for copy link testing",
+					ContentKind:  plugin.ContentKindGallery,
+					Actors:       []string{"OpenAI"},
+					AuthorID:     "OpenAI",
+					AuthorHandle: "@OpenAI",
+				},
+				Description: "Detailed Twitter post body for copy link testing",
+				Social: &plugin.NoteSocial{
+					AuthorID:     "OpenAI",
+					AuthorName:   "OpenAI",
+					AuthorHandle: "@OpenAI",
+					TimeText:     "2026-12-22",
+					Views:        12000,
+					Likes:        345,
+				},
+			},
+			"1900000000000000303": {
+				Card: plugin.CatalogCard{
+					ID:           "1900000000000000303",
+					Title:        "Video tweet headline",
+					Description:  "Video post body for copy link testing",
+					Playable:     true,
+					PosterAspect: 16.0 / 9.0,
+					Actors:       []string{"Demo"},
+					AuthorID:     "demo",
+					AuthorHandle: "@demo",
+				},
+				Description: "Video post body for copy link testing",
+				Social: &plugin.NoteSocial{
+					AuthorID:     "demo",
+					AuthorName:   "Demo",
+					AuthorHandle: "@demo",
+					TimeText:     "1小时前",
+				},
+			},
+		},
+		comments: map[string]plugin.CommentsPage{
+			"1900000000000000202": {
+				Comments: []plugin.CommentItem{
+					{
+						ID:           "1900000000000000404",
+						Author:       "Alice",
+						AuthorID:     "alice_dev",
+						AuthorHandle: "@alice_dev",
+						Text:         "Reply body for context menu link copy",
+						TimeText:     "2分钟前",
+					},
+				},
+			},
+		},
+		videoLines: []plugin.LineOption{
+			{ID: "mp4-720", ProviderID: "mp4-720", Label: "720p MP4", URL: "http://127.0.0.1:1/v720.mp4", URLKind: "mp4"},
+		},
+	}
+	registerFakeTimelineTwitter(t, env.a, fake)
+	env.tt.SetSize(1280, 1000)
+	env.a.switchMode(pluginMode("twitter"))
+	p := env.a.activePlugin()
+	env.wait(t, "feed rendered", func() bool {
+		return env.tt.HasText("Feed post without handle for context menu test")
+	})
+
+	// 1. Feed row right-click menu copies fallback /i/web/status/<id> URL and shows toast.
+	if err := env.tt.RightClick("Feed post without handle for context menu test"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if err := env.tt.ChooseMenuItem("复制帖子链接"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "feed copy toast", func() bool { return env.tt.HasText("已复制帖子链接") })
+	if len(copied) != 1 || copied[0] != "https://x.com/i/web/status/1900000000000000101" {
+		t.Fatalf("feed copied = %v", copied)
+	}
+
+	// 2. Open photo/text post detail: header shows visible 复制链接 button.
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{ID: "1900000000000000202", ContentKind: plugin.ContentKindGallery})
+	env.wait(t, "detail and reply rendered", func() bool {
+		return env.tt.HasText("Detailed Twitter post body for copy link testing") &&
+			env.tt.HasText("Reply body for context menu link copy") &&
+			env.tt.HasText("复制链接")
+	})
+	if err := env.tt.Click("复制链接"); err != nil {
+		t.Fatal(err)
+	}
+	env.wait(t, "detail button copy toast", func() bool { return env.tt.HasText("已复制帖子链接") })
+	if len(copied) != 2 || copied[1] != "https://x.com/OpenAI/status/1900000000000000202" {
+		t.Fatalf("detail header copied = %v", copied)
+	}
+
+	// 3. Right-click focal post opens menu with 复制帖子链接 & 在浏览器中打开.
+	if err := env.tt.RightClick("2026-12-22"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if err := env.tt.ChooseMenuItem("在浏览器中打开"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if len(opened) != 1 || opened[0] != "https://x.com/OpenAI/status/1900000000000000202" {
+		t.Fatalf("opened URLs = %v", opened)
+	}
+
+	// 4. Right-click a reply row copies that reply's own post URL.
+	if err := env.tt.RightClick("Reply body for context menu link copy"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if err := env.tt.ChooseMenuItem("复制帖子链接"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if len(copied) != 3 || copied[2] != "https://x.com/alice_dev/status/1900000000000000404" {
+		t.Fatalf("reply copied = %v", copied)
+	}
+
+	// 5. Video post detail also exposes the header 复制链接 button.
+	env.a.pluginPopFor(p)
+	env.a.pluginOpenCardFor(p, plugin.CatalogCard{
+		ID:           "1900000000000000303",
+		Title:        "Video tweet headline",
+		Playable:     true,
+		PosterAspect: 16.0 / 9.0,
+	})
+	env.wait(t, "video detail rendered", func() bool {
+		return env.tt.HasText("Video post body for copy link testing") && env.tt.HasText("复制链接")
+	})
+	if err := env.tt.Click("复制链接"); err != nil {
+		t.Fatal(err)
+	}
+	env.tt.Frame()
+	if len(copied) != 4 || copied[3] != "https://x.com/demo/status/1900000000000000303" {
+		t.Fatalf("video detail copied = %v", copied)
+	}
+}

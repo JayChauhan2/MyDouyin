@@ -1281,6 +1281,11 @@ private fun LazyListScope.generalSettingsItems(
             vm.openSleepTimerModal()
         }
     }
+    if (isTv) item {
+        SettingRow("遥控器上下键行为", vm.tvUpDownKeyBehavior.label) {
+            vm.cycleTvUpDownKeyBehavior()
+        }
+    }
     item { SettingsHeader("外观") }
     item {
         SettingRow("外观主题", vm.themeMode.label) {

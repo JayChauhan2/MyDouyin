@@ -111,6 +111,8 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneRemoteSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneModeDeckSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneShell
+import dev.margbug.mydouyin.tv.ui.phone.PhoneZhihuDetailScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneZhihuScreen
 import dev.margbug.mydouyin.tv.ui.phone.TabletSidebarShell
 import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.GlyphIcon
@@ -260,7 +262,14 @@ private fun ReadyRoot(vm: AppViewModel) {
         holder.SaveableStateProvider("browse") { BrowseLayout(vm, railFocus, contentFocus, blocked = true) }
     }
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") {
-        SwipeBackPage(vm, enabled = !pageBlocked, underlay = browseUnderlay) { DetailScreen(vm, blocked = pageBlocked) }
+        SwipeBackPage(vm, enabled = !pageBlocked, underlay = browseUnderlay) {
+            val detailUi = vm.detail
+            if (!isTv && detailUi != null && vm.isFeedLayoutMode(detailUi.card.source)) {
+                PhoneZhihuDetailScreen(vm, detailUi, blocked = pageBlocked)
+            } else {
+                DetailScreen(vm, blocked = pageBlocked)
+            }
+        }
     }
     if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") {
         SwipeBackPage(vm, enabled = !pageBlocked, underlay = browseUnderlay) { CreatorScreen(vm, blocked = pageBlocked) }
@@ -386,7 +395,11 @@ private fun ContentPane(vm: AppViewModel) {
     // Phones and tablets never fall back to the TV panes.
     if (!LocalIsTv.current) when (vm.page) {
         Page.FEED -> return feedHolder.SaveableStateProvider("${vm.mode.id}/${vm.channelId}") {
-            PhoneBrowseScreen(vm, embeddedShortFeed = { mode, cards -> EmbeddedPhoneShortFeed(vm, mode, cards) })
+            if (vm.isFeedLayoutMode(vm.mode)) {
+                PhoneZhihuScreen(vm)
+            } else {
+                PhoneBrowseScreen(vm, embeddedShortFeed = { mode, cards -> EmbeddedPhoneShortFeed(vm, mode, cards) })
+            }
         }
         Page.SEARCH -> return PhoneSearchScreen(vm)
         Page.HISTORY -> return PhoneLibraryScreen(vm)

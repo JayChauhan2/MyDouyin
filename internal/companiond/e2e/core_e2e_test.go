@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"douyin/internal/companiond"
 	"douyin/internal/companiond/webui"
 	"douyin/internal/core"
+	"douyin/internal/plugin"
 )
 
 // TestHeadlessCompanionWebUIAndAndroidTVCoreEndToEnd proves the full #416 loop:
@@ -260,5 +263,222 @@ func TestHeadlessCompanionWebUIAndAndroidTVCoreEndToEnd(t *testing.T) {
 	}
 	if slices.Contains(nasStatus.Capabilities, "web-eval") || slices.Contains(nasStatus.Capabilities, "yt-sign") {
 		t.Fatalf("headless companion must not advertise browser-only capabilities: %+v", nasStatus.Capabilities)
+	}
+}
+
+// TestHeadlessCompanionTwitterSyncAndNonDestructiveMergeEndToEnd covers #1323:
+// 1. Connecting mobile/TV to a Docker headless companion that has NO Twitter
+//    cookies configured must NOT wipe existing local Twitter login state (even
+//    if twitter-session.json was previously recorded in _applied.json).
+// 2. Importing Twitter cookies on the Docker headless companion syncs them to
+//    mobile/TV so the real MyTwitter plugin sees the synced credentials.
+func TestHeadlessCompanionTwitterSyncAndNonDestructiveMergeEndToEnd(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("XDG_CONFIG_HOME", homeDir)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	daemon, err := companiond.New(companiond.Config{
+		DataDir:       t.TempDir(),
+		ServerName:    "Docker 无头伴侣",
+		EphemeralPort: true,
+		AdminAddr:     "127.0.0.1:0",
+		AdminToken:    "docker-twitter-token",
+		WebUI:         webui.Handler(),
+		Logger:        log.New(io.Discard, "", 0),
+	})
+	if err != nil {
+		t.Fatalf("companiond.New: %v", err)
+	}
+	if err := daemon.Start(); err != nil {
+		t.Fatalf("daemon.Start: %v", err)
+	}
+	defer daemon.Close()
+
+	adminBase := "http://" + daemon.AdminAddr()
+	adminClient := &http.Client{Timeout: 10 * time.Second}
+	adminJSON := func(method, path string, reqBody any, out any) {
+		t.Helper()
+		var bodyReader io.Reader
+		if reqBody != nil {
+			b, err := json.Marshal(reqBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bodyReader = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, adminBase+path, bodyReader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer docker-twitter-token")
+		if method != http.MethodGet && method != http.MethodHead {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := adminClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s status=%d body=%s", method, path, res.StatusCode, string(raw))
+		}
+		if out != nil && len(raw) > 0 {
+			if err := json.Unmarshal(raw, out); err != nil {
+				t.Fatalf("unmarshal %s: %v (%s)", path, err, raw)
+			}
+		}
+	}
+
+	// Start TV/mobile core with a pre-existing local Twitter login AND a legacy
+	// _applied.json manifest that tracked Douyin/twitter-session.json from an
+	// earlier desktop companion sync.
+	tvDataDir := t.TempDir()
+	tvCacheDir := t.TempDir()
+	tvConfigDir := t.TempDir()
+	profileDir := filepath.Join(tvConfigDir, "Douyin")
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	localTwitterSess := `{"is_authenticated":true,"cookies":[{"name":"auth_token","value":"local_tw_tok","domain":"x.com","path":"/","from_import":true},{"name":"ct0","value":"local_tw_ct0","domain":"x.com","path":"/","from_import":true}]}`
+	twSessPath := filepath.Join(profileDir, "twitter-session.json")
+	if err := os.WriteFile(twSessPath, []byte(localTwitterSess), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapDir := filepath.Join(tvDataDir, "companion-snapshots")
+	if err := os.MkdirAll(snapDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snapDir, "_applied.json"), []byte(`{"peerId":"old-desktop","managedFiles":["Douyin/twitter-session.json"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tvCore, err := core.Start(tvDataDir, tvCacheDir, core.Config{
+		DeviceID:   "mobile-1323",
+		DeviceName: "测试手机",
+		AppVersion: "0.3.32",
+		ConfigDir:  tvConfigDir,
+	})
+	if err != nil {
+		t.Fatalf("core.Start: %v", err)
+	}
+	defer tvCore.Stop()
+
+	tvInfo := tvCore.Info()
+	tvClient := &http.Client{Timeout: 10 * time.Second}
+	tvAPI := func(method, path string, reqBody any, out any) {
+		t.Helper()
+		var bodyReader io.Reader
+		if reqBody != nil {
+			b, err := json.Marshal(reqBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bodyReader = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, tvInfo.APIBaseURL+path, bodyReader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tvInfo.Token)
+		if bodyReader != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := tvClient.Do(req)
+		if err != nil {
+			t.Fatalf("tv %s %s: %v", method, path, err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("tv %s %s status=%d body=%s", method, path, res.StatusCode, string(raw))
+		}
+		if out != nil && len(raw) > 0 {
+			if err := json.Unmarshal(raw, out); err != nil {
+				t.Fatalf("tv unmarshal %s: %v (%s)", path, err, raw)
+			}
+		}
+	}
+
+	// Pair mobile/TV with Docker companion (which has NO Twitter cookies yet) and sync.
+	var pairResp struct {
+		Code string `json:"code"`
+	}
+	adminJSON(http.MethodPost, "/admin/api/pair/code", map[string]any{}, &pairResp)
+	tvAPI(http.MethodPost, "/api/v1/companion/pair", map[string]any{
+		"host": "127.0.0.1",
+		"port": daemon.CompanionPort(),
+		"code": pairResp.Code,
+	}, nil)
+	tvAPI(http.MethodPost, "/api/v1/companion/sync", map[string]any{}, nil)
+
+	// Local Twitter login must remain intact!
+	gotAfterEmptySync, err := os.ReadFile(twSessPath)
+	if err != nil || !strings.Contains(string(gotAfterEmptySync), "local_tw_tok") {
+		t.Fatalf("local twitter session lost after syncing with unconfigured Docker companion: %q, err=%v", gotAfterEmptySync, err)
+	}
+
+	// Now configure Twitter cookies on Docker companion and sync again.
+	var impResp map[string]any
+	adminJSON(http.MethodPost, "/admin/api/accounts/twitter/cookie", map[string]any{
+		"cookie": "auth_token=docker_tw_tok; ct0=docker_tw_ct0; twid=u%3D88888",
+	}, &impResp)
+	var syncRes map[string]any
+	tvAPI(http.MethodPost, "/api/v1/companion/sync", map[string]any{}, &syncRes)
+
+	gotAfterDockerSync, err := os.ReadFile(twSessPath)
+	if err != nil || !strings.Contains(string(gotAfterDockerSync), "docker_tw_tok") || !strings.Contains(string(gotAfterDockerSync), "docker_tw_ct0") {
+		t.Fatalf("twitter session did not sync from Docker companion (imp=%v sync=%v): %q, err=%v", impResp, syncRes, gotAfterDockerSync, err)
+	}
+
+	// Verify the real MyTwitter plugin bundle accepts the synced twitter-session.json.
+	twBundle, ok := plugin.BuiltinBundle("twitter")
+	if !ok {
+		t.Fatal("plugin.BuiltinBundle(twitter) not found")
+	}
+	reg, err := plugin.NewRegistry(plugin.RegistryOptions{
+		PluginsDir:     filepath.Join(profileDir, "plugins"),
+		ProfileDir:     profileDir,
+		DisableBuiltin: true,
+	})
+	if err != nil {
+		t.Fatalf("plugin.NewRegistry: %v", err)
+	}
+	defer reg.Close()
+	if _, err := reg.Install(twBundle); err != nil {
+		t.Fatalf("reg.Install(twitter): %v", err)
+	}
+	var gotCookieHdr, gotCSRF string
+	mockX := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookieHdr = r.Header.Get("Cookie")
+		gotCSRF = r.Header.Get("x-csrf-token")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"screen_name":"docker_user"}`))
+	}))
+	defer mockX.Close()
+	inst, err := reg.NewInstance("twitter", plugin.RuntimeConfig{
+		BaseURL:    mockX.URL,
+		ProfileDir: profileDir,
+		Direct:     true,
+	})
+	if err != nil {
+		t.Fatalf("reg.NewInstance(twitter): %v", err)
+	}
+	defer inst.Close()
+	st, err := inst.AuthStatus(t.Context())
+	if err != nil || !st.SignedIn {
+		t.Fatalf("MyTwitter plugin AuthStatus after Docker companion sync = (%+v, %v), want signedIn=true (cookie=%q csrf=%q)", st, err, gotCookieHdr, gotCSRF)
+	}
+	if !strings.Contains(gotCookieHdr, "auth_token=docker_tw_tok") || gotCSRF != "docker_tw_ct0" {
+		t.Fatalf("MyTwitter plugin request headers missing synced cookies: cookie=%q x-csrf-token=%q", gotCookieHdr, gotCSRF)
+	}
+
+	// Finally, logout Twitter on Docker companion and sync again: existing local session must NOT be wiped.
+	adminJSON(http.MethodDelete, "/admin/api/accounts/twitter", map[string]any{}, nil)
+	tvAPI(http.MethodPost, "/api/v1/companion/sync", map[string]any{}, nil)
+	gotAfterLogoutSync, err := os.ReadFile(twSessPath)
+	if err != nil || !strings.Contains(string(gotAfterLogoutSync), "docker_tw_tok") {
+		t.Fatalf("twitter session was wiped when Docker companion had no Twitter login: %q, err=%v", gotAfterLogoutSync, err)
 	}
 }

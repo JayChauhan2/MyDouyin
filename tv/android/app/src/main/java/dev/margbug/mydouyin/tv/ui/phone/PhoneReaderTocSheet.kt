@@ -92,6 +92,7 @@ internal fun PhoneReaderTocSheet(vm: AppViewModel, ch: ReadChapter?, paper: Read
         }
         Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("共 ${episodes.size} 章", fontSize = 13.sp, color = paper.inkDim, modifier = Modifier.weight(1f))
+            Text("刷新", color = paper.notice, modifier = Modifier.clickable { vm.reloadReaderToc() }.padding(10.dp))
             Text("定位当前", color = paper.notice, modifier = Modifier.clickable {
                 vm.resetReaderTocScroll()
                 scope.launch { locate() }

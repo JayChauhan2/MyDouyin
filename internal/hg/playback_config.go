@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,17 +21,18 @@ import (
 	"unicode"
 
 	"douyin/internal/hg/hgsign"
+	"douyin/internal/netproxy"
 )
 
 const (
-	DefaultPlaybackConfigURL       = "https://dl.imclawd.tech/mydouyin/hg-playback.json"
+	DefaultPlaybackConfigURL       = "https://mydouyin.pages.dev/mydouyin/hg-playback.json"
 	DefaultPlaybackConfigPublicKey = "B7L0fiMl3NgA3GUVbRP8BQpLcQ2dQRgQYgwPjEd2164="
 
 	playbackConfigFile          = "hg-playback-config.json"
 	playbackConfigMaxBytes      = 64 << 10
 	playbackConfigPeriodicTTL   = 6 * time.Hour
 	playbackConfigForceCooldown = 2 * time.Minute
-	playbackConfigFetchTimeout  = 5 * time.Second
+	playbackConfigFetchTimeout  = 4 * time.Second
 
 	playbackConfigSchemaVersion = 1
 	defaultV5PlayerPath         = "/novel/player/multi_video_model/player/v1"
@@ -462,7 +464,14 @@ func newPlaybackConfigStore(url, pubKeyB64, diskPath string, hc *http.Client) *p
 		pub = nil
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: playbackConfigFetchTimeout}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.DialContext = (&net.Dialer{
+			Timeout:   playbackConfigFetchTimeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext
+		tr.TLSHandshakeTimeout = playbackConfigFetchTimeout
+		tr.ResponseHeaderTimeout = playbackConfigFetchTimeout
+		hc = &http.Client{Timeout: playbackConfigFetchTimeout, Transport: tr}
 	}
 	diskPath = strings.TrimSpace(diskPath)
 
@@ -524,8 +533,12 @@ func (s *playbackConfigStore) MaybeRefreshAsync() {
 		)
 		s.mu.Lock()
 		s.fetching = false
-		s.lastFetch = s.now()
-		if err == nil && s.updateSeq == startSeq {
+		now := s.now()
+		s.lastFetch = now
+		if err != nil {
+			// Avoid immediately stalling playback recovery on the same dead host.
+			s.lastForce = now
+		} else if s.updateSeq == startSeq {
 			s.current = cfg
 			s.updateSeq++
 			seq = s.updateSeq
@@ -618,7 +631,38 @@ func (s *playbackConfigStore) RefreshNow(ctx context.Context) (PlaybackConfig, e
 }
 
 func (s *playbackConfigStore) fetchAndVerify(ctx context.Context) (PlaybackConfig, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
+	urls := netproxy.ReleaseBaseURLs(s.url)
+	if len(urls) == 0 {
+		urls = []string{s.url}
+	}
+	var lastErr error
+	for i, target := range urls {
+		if ctx.Err() != nil {
+			return PlaybackConfig{}, nil, ctx.Err()
+		}
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if len(urls) > 1 {
+			if deadline, ok := ctx.Deadline(); ok {
+				if share := time.Until(deadline) / time.Duration(len(urls)-i); share > 0 {
+					attemptCtx, cancel = context.WithTimeout(ctx, share)
+				}
+			}
+		}
+		cfg, raw, err := s.fetchAndVerifyURL(attemptCtx, target)
+		if cancel != nil {
+			cancel()
+		}
+		if err == nil {
+			return cfg, raw, nil
+		}
+		lastErr = err
+	}
+	return PlaybackConfig{}, nil, lastErr
+}
+
+func (s *playbackConfigStore) fetchAndVerifyURL(ctx context.Context, target string) (PlaybackConfig, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return PlaybackConfig{}, nil, err
 	}

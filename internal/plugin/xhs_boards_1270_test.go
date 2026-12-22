@@ -19,8 +19,8 @@ func TestXHSCollectionBoardsListAndCollectToBoard(t *testing.T) {
 	if err := json.Unmarshal(b.ManifestJSON, &m); err != nil {
 		t.Fatalf("unmarshal xhs manifest: %v", err)
 	}
-	if m.Version != "0.2.10" {
-		t.Fatalf("xhs manifest version = %q, want 0.2.10", m.Version)
+	if CompareVersions(m.Version, "0.2.10") < 0 {
+		t.Fatalf("xhs manifest version = %q, want >= 0.2.10", m.Version)
 	}
 
 	var (

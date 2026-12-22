@@ -156,6 +156,50 @@ object PhoneIcons {
         }
     }
 
+    val ChevronUp: ImageVector by lazy {
+        strokeIcon("ChevronUp", 2.1f) {
+            moveTo(6f, 15f)
+            lineTo(12f, 9f)
+            lineTo(18f, 15f)
+        }
+    }
+
+    val ArrowUpTriangle: ImageVector by lazy {
+        strokeIcon("ArrowUpTriangle", 1.9f) {
+            moveTo(12f, 5.5f)
+            lineTo(19f, 17.5f)
+            horizontalLineTo(5f)
+            close()
+        }
+    }
+
+    val ArrowUpTriangleFilled: ImageVector by lazy {
+        fillIcon("ArrowUpTriangleFilled") {
+            moveTo(12f, 5f)
+            lineTo(19.5f, 18f)
+            horizontalLineTo(4.5f)
+            close()
+        }
+    }
+
+    val ArrowDownTriangle: ImageVector by lazy {
+        strokeIcon("ArrowDownTriangle", 1.9f) {
+            moveTo(12f, 18.5f)
+            lineTo(19f, 6.5f)
+            horizontalLineTo(5f)
+            close()
+        }
+    }
+
+    val ArrowDownTriangleFilled: ImageVector by lazy {
+        fillIcon("ArrowDownTriangleFilled") {
+            moveTo(12f, 19f)
+            lineTo(19.5f, 6f)
+            horizontalLineTo(4.5f)
+            close()
+        }
+    }
+
     val ChevronRight: ImageVector by lazy {
         strokeIcon("ChevronRight", 2f) {
             moveTo(9f, 6f)

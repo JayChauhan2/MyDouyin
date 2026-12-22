@@ -936,6 +936,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	} else {
 		a.activePluginID = ""
 	}
+	a.syncThemeSource()
 	a.recordGroupMode(next)
 	if leftYouTube {
 		a.ytWeb.touch() // shorten idle timeout after leaving YouTube

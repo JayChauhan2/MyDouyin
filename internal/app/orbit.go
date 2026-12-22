@@ -931,11 +931,11 @@ func (a *app) windowTopControls(c *ui.Context, compact bool) {
 	if !compact {
 		a.updatePill(c)
 	}
-	dark := a.orbitIsDark()
+	dark := a.effectiveIsDark()
 	themeIcon := onOff(dark, iconSun, iconMoon)
 	themeLabel := onOff(dark, "切换浅色主题", "切换深色主题")
 	if iconButton(c.Key("theme"), themeIcon, 16, pal.muted, themeLabel).Clicked() {
-		a.toggleOrbitTheme()
+		a.toggleEffectiveTheme()
 	}
 	if a.pinButton(c).Clicked() {
 		a.toggleAlwaysOnTop()
@@ -995,11 +995,11 @@ func (a *app) topRight(c *ui.Context) {
 						HitTest(func(float32, float32, ui.Rect) bool { return false })
 				}
 			})
-			dark := a.orbitIsDark()
+			dark := a.effectiveIsDark()
 			themeIcon := onOff(dark, iconSun, iconMoon)
 			themeLabel := onOff(dark, "切换浅色主题", "切换深色主题")
 			if iconButton(c.Key("theme"), themeIcon, 16, pal.muted, themeLabel).Clicked() {
-				a.toggleOrbitTheme()
+				a.toggleEffectiveTheme()
 			}
 			if a.pinButton(c).Clicked() {
 				a.toggleAlwaysOnTop()

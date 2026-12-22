@@ -163,6 +163,7 @@ import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
+import dev.margbug.mydouyin.tv.remote.TvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.BottomScrim
@@ -572,6 +573,17 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val root = remember { FocusRequester() }
     val phase = state.phase
     val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.state.isExpired
+    val context = LocalContext.current
+    val sidebarPrefs = rememberTvLiveDanmakuSidebarPrefs(context)
+    val sidebarSupported = state.live && audio == null && supportsTvLiveDanmakuSidebar(session)
+    val sidebarOpen = sidebarSupported && sidebarPrefs.sidebarOpen
+    val showFloatingDanmaku = shouldShowTvLiveFloatingDanmaku(sidebarOpen, sidebarPrefs.floatingOverlayWithSidebar)
+    val toggleLiveSidebar: () -> Unit = {
+        val opened = sidebarPrefs.toggleSidebar()
+        if (opened && !vm.settings.danmakuEnabled) {
+            vm.updateSettings { it.copy(danmakuEnabled = true) }
+        }
+    }
     // Where a pointer holds the seek bar, which keeps the chrome up until it lets go (#365).
     var pointerSeekMs by remember { mutableStateOf<Long?>(null) }
     BoxWithConstraints(
@@ -585,47 +597,68 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             .playerPointerInput(vm)
             .playerWheel(vm) { pointerSeekMs != null },
     ) {
-        if (audio == null) {
-            PlayerSurface(pb, Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect)))
-        } else {
-            AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.fillMaxSize())
+        val sidebarWidth = tvLiveSidebarWidth(maxWidth)
+        val chrome = rememberChromeVisible(vm, pinned = phase != LongPhase.Playing || !pb.isPlaying || pointerSeekMs != null)
+        val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer
+        val showClock = shouldShowTvPlayerClock(vm.tvPlayerClockMode, chromeVisible = chrome || panelOpen)
+        Row(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag(TV_LIVE_VIDEO_PANE_TAG)) {
+                if (audio == null) {
+                    PlayerSurface(pb, Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect)))
+                } else {
+                    AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.fillMaxSize())
+                }
+                if (showFloatingDanmaku) {
+                    DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
+                }
+                SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = if (phase == LongPhase.BottomDrawer) 230.dp else 64.dp, start = 96.dp, end = 96.dp))
+                if (session == null) {
+                    if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
+                } else {
+                    if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
+                    pb.error?.let {
+                        if (state.live && audio == null) {
+                            LiveErrorOverlay(
+                                message = it,
+                                isTv = true,
+                                onRetry = vm::reconnectLive,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        } else {
+                            val errMod = if (audio != null) {
+                                Modifier.align(Alignment.BottomCenter)
+                                    .padding(bottom = if (phase == LongPhase.BottomDrawer) 210.dp else 148.dp)
+                                    .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                            } else {
+                                Modifier.align(Alignment.Center).padding(top = 60.dp)
+                            }
+                            Text(it, color = TvColors.danger, modifier = errMod)
+                        }
+                    }
+                    FadingPanel(chrome && !panelOpen, Modifier.fillMaxSize()) {
+                        PlayerChrome(
+                            vm, session, state, pointerSeekMs,
+                            liveSidebarOpen = sidebarOpen,
+                            onToggleLiveSidebar = if (sidebarSupported) toggleLiveSidebar else null,
+                        ) { pointerSeekMs = it }
+                    }
+                    TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
+                }
+            }
+            if (sidebarOpen) {
+                TvLiveDanmakuSidebar(
+                    items = resolveTvLiveDanmakuItems(pb),
+                    danmakuEnabled = vm.settings.danmakuEnabled,
+                    modifier = Modifier.width(sidebarWidth),
+                )
+            }
         }
-        DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
-        SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = if (phase == LongPhase.BottomDrawer) 230.dp else 64.dp, start = 96.dp, end = 96.dp))
         if (session == null) {
-            if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
             if (phase == LongPhase.BottomDrawer) {
                 LoadingPlayerDrawer(vm, Modifier.align(Alignment.BottomCenter))
             }
         } else {
-            if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
-            pb.error?.let {
-                if (state.live && audio == null) {
-                    LiveErrorOverlay(
-                        message = it,
-                        isTv = true,
-                        onRetry = vm::reconnectLive,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                } else {
-                    val errMod = if (audio != null) {
-                        Modifier.align(Alignment.BottomCenter)
-                            .padding(bottom = if (phase == LongPhase.BottomDrawer) 210.dp else 148.dp)
-                            .background(Color(0xD91A1210), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 18.dp, vertical = 8.dp)
-                    } else {
-                        Modifier.align(Alignment.Center).padding(top = 60.dp)
-                    }
-                    Text(it, color = TvColors.danger, modifier = errMod)
-                }
-            }
-            val chrome = rememberChromeVisible(vm, pinned = phase != LongPhase.Playing || !pb.isPlaying || pointerSeekMs != null)
-            val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer
-            val showClock = shouldShowTvPlayerClock(vm.tvPlayerClockMode, chromeVisible = chrome || panelOpen)
-            AnimatedVisibility(chrome && !panelOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-                PlayerChrome(vm, session, state, pointerSeekMs) { pointerSeekMs = it }
-            }
-            TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
             pb.sponsorSkip?.let { skip ->
                 // 空降助手's skip just made (#758); OK takes it back (AppViewModel.sponsorUndoKey).
                 Text(
@@ -639,7 +672,15 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 )
             }
             when (phase) {
-                LongPhase.BottomDrawer -> BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter))
+                LongPhase.BottomDrawer -> BottomDrawer(
+                    vm, session, Modifier.align(Alignment.BottomCenter),
+                    liveSidebarOpen = sidebarOpen,
+                    onToggleLiveSidebar = if (sidebarSupported) toggleLiveSidebar else null,
+                    floatingOverlayWithSidebar = sidebarPrefs.floatingOverlayWithSidebar,
+                    onToggleFloatingOverlayWithSidebar = if (sidebarSupported) {
+                        { sidebarPrefs.toggleFloatingOverlayWithSidebar() }
+                    } else null,
+                )
                 LongPhase.ChannelList -> ChannelList(vm, Modifier.align(Alignment.CenterStart))
                 else -> Unit
             }
@@ -948,7 +989,15 @@ private fun XimalayaArtworkFallback(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.LongPlayer, pointerSeekMs: Long?, onPointerSeek: (Long?) -> Unit) {
+private fun PlayerChrome(
+    vm: AppViewModel,
+    s: PlaySession,
+    state: RemoteState.LongPlayer,
+    pointerSeekMs: Long?,
+    liveSidebarOpen: Boolean = false,
+    onToggleLiveSidebar: (() -> Unit)? = null,
+    onPointerSeek: (Long?) -> Unit,
+) {
     val pb = vm.playback
     val pos = rememberPlaybackPosition(pb, s.sessionId)
     val dur = pb.durationMs()
@@ -1025,12 +1074,21 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                     if ((vm.liveList?.flat?.size ?: 0) > 1) KeyHint("上/下", "换台")
                     KeyHint("OK / 左右", "频道列表") { vm.onKey(KeyInput(RemoteKey.LEFT)) }
                     KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    if (supportsTvLiveDanmakuSidebar(s) && onToggleLiveSidebar != null) {
+                        Box(Modifier.testTag(TV_LIVE_SIDEBAR_CHROME_TOGGLE_TAG)) {
+                            KeyHint("弹", tvLiveSidebarToggleLabel(liveSidebarOpen)) { onToggleLiveSidebar() }
+                        }
+                    }
                 } else {
                     KeyHint("左/右", "快退快进 · 按住加速")
                     KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放") { vm.onKey(KeyInput(RemoteKey.PLAY_PAUSE)) }
-                    if (s.episodes.size > 1) KeyHint("上/下", "上下集")
-                    else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("上/下", "切换视频")
-                    KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    if (vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR) {
+                        KeyHint("上/下 / 菜单", "功能栏") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    } else {
+                        if (s.episodes.size > 1) KeyHint("上/下", "上下集")
+                        else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("上/下", "切换视频")
+                        KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                    }
                 }
             }
         }
@@ -1126,10 +1184,36 @@ internal fun drawerTabs(
     add(DrawerTab.SLEEP)
 }
 
+/** Closes the TV bottom drawer when ↑/↓ hits its vertical edge in toggle-control-bar mode (#1316). */
+private fun Modifier.bottomDrawerVerticalEdgeDismiss(
+    enabled: Boolean,
+    focusManager: androidx.compose.ui.focus.FocusManager,
+    onEdge: () -> Unit,
+): Modifier = if (!enabled) {
+    this
+} else {
+    onKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+        val direction = when (e.key) {
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            else -> return@onKeyEvent false
+        }
+        if (!focusManager.moveFocus(direction) && e.nativeKeyEvent.repeatCount == 0) {
+            onEdge()
+        }
+        true
+    }
+}
+
 @Composable
 private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
     val isTv = LocalIsTv.current
     val first = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val canToggleByUpDown = isTv &&
+        (vm.remote as? RemoteState.LongPlayer)?.live == false &&
+        vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     val focusTrap = if (isTv) {
         Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
@@ -1144,6 +1228,7 @@ private fun LoadingPlayerDrawer(vm: AppViewModel, modifier: Modifier) {
                 bottom = if (isTv) TvDims.overscanV else 16.dp,
                 top = 36.dp,
             )
+            .bottomDrawerVerticalEdgeDismiss(canToggleByUpDown, focusManager) { vm.intent(UiIntent.BottomDrawerEdge) }
             .then(focusTrap),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1190,9 +1275,20 @@ internal fun currentEpisodeListIndex(episodes: List<Episode>, currentEpisodeInde
 }
 
 @Composable
-private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, initialTab: DrawerTab? = null) {
+private fun BottomDrawer(
+    vm: AppViewModel,
+    s: PlaySession,
+    modifier: Modifier,
+    initialTab: DrawerTab? = null,
+    liveSidebarOpen: Boolean = false,
+    onToggleLiveSidebar: (() -> Unit)? = null,
+    floatingOverlayWithSidebar: Boolean = false,
+    onToggleFloatingOverlayWithSidebar: (() -> Unit)? = null,
+) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
+    val focusManager = LocalFocusManager.current
+    val canToggleByUpDown = isTv && !s.isLive && vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     val effectiveAudioTracks = if (s.audioTracks.size > 1) s.audioTracks else pb.embeddedAudioTracks
     val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks)
     var tab by rememberSaveable { mutableStateOf(initialTab ?: tabs.firstOrNull() ?: DrawerTab.SPEED) }
@@ -1221,9 +1317,33 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000), Color.Black)))
             .then(touchTapAbsorb)
             .then(padding)
+            .bottomDrawerVerticalEdgeDismiss(canToggleByUpDown, focusManager) { vm.intent(UiIntent.BottomDrawerEdge) }
             .then(focusTrap),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (isTv && !s.isLive) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.focusRestorer(),
+            ) {
+                if (s.episodes.size > 1) {
+                    item(key = "prev-episode") {
+                        PillButton("上一集", { if (vm.stepEpisode(-1)) picked() }, leading = Glyph.Rewind)
+                    }
+                    item(key = "next-episode") {
+                        PillButton("下一集", { if (vm.stepEpisode(+1)) picked() }, leading = Glyph.FastForward)
+                    }
+                }
+                item(key = "up-down-key-behavior") {
+                    PillButton(
+                        "上下键：${vm.tvUpDownKeyBehavior.shortLabel}",
+                        vm::cycleTvUpDownKeyBehavior,
+                        selected = vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR,
+                    )
+                }
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer(first) else Modifier) {
             items(tabs) { t ->
                 val text = when (t) {
@@ -1243,6 +1363,16 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     selected = t == activeTab,
                     onFocus = { if (it) tab = t },
                 )
+            }
+            if (s.isLive && supportsTvLiveDanmakuSidebar(s) && onToggleLiveSidebar != null) {
+                item(key = "live-danmaku-sidebar") {
+                    PillButton(
+                        text = tvLiveSidebarToggleLabel(liveSidebarOpen),
+                        onClick = { onToggleLiveSidebar(); picked() },
+                        modifier = Modifier.testTag(TV_LIVE_SIDEBAR_TOGGLE_TAG),
+                        selected = liveSidebarOpen,
+                    )
+                }
             }
             if (s.isLive) {
                 item(key = "reconnect-live") {
@@ -1351,6 +1481,16 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     }
                     DrawerTab.DANMAKU -> {
                         item { PillButton(if (vm.settings.danmakuEnabled) "弹幕：开" else "弹幕：关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }, selected = vm.settings.danmakuEnabled) }
+                        if (supportsTvLiveDanmakuSidebar(s) && liveSidebarOpen && onToggleFloatingOverlayWithSidebar != null) {
+                            item {
+                                PillButton(
+                                    if (floatingOverlayWithSidebar) "浮层弹幕：开" else "浮层弹幕：关",
+                                    onToggleFloatingOverlayWithSidebar,
+                                    Modifier.testTag(TV_LIVE_SIDEBAR_FLOATING_TOGGLE_TAG),
+                                    selected = floatingOverlayWithSidebar,
+                                )
+                            }
+                        }
                         items(listOf(0.3f to "稀疏", 0.6f to "适中", 1f to "密集")) { (d, label) ->
                             PillButton(label, { vm.updateSettings { it.copy(danmakuDensity = d) }; pb.danmaku.density = d }, selected = vm.settings.danmakuDensity == d)
                         }
@@ -1523,6 +1663,17 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val drawer = state.phase == ShortPhase.SIDE_DRAWER && session != null
     val options = state.phase == ShortPhase.OPTIONS && session != null
     val overlayBlocking = vm.remote is RemoteState.Modal || vm.sleepTimer.state.isExpired
+    val context = LocalContext.current
+    val sidebarPrefs = rememberTvLiveDanmakuSidebarPrefs(context)
+    val sidebarSupported = supportsTvLiveDanmakuSidebar(session)
+    val sidebarOpen = sidebarSupported && sidebarPrefs.sidebarOpen && !drawer && !options
+    val showFloatingDanmaku = shouldShowTvLiveFloatingDanmaku(sidebarOpen, sidebarPrefs.floatingOverlayWithSidebar)
+    val toggleLiveSidebar: () -> Unit = {
+        val opened = sidebarPrefs.toggleSidebar()
+        if (opened && !vm.settings.danmakuEnabled) {
+            vm.updateSettings { it.copy(danmakuEnabled = true) }
+        }
+    }
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(root)
@@ -1539,105 +1690,123 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             Box(Modifier.fillMaxSize().background(Color(0x66000000)))
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Keep ShortVideoStage in one fixed Box slot for the whole feed session so portrait/landscape
-            // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
-            // always composite above the video with guaranteed width on every TV/projector resolution (#267).
-            val scale = vm.settings.shortVideoScale
-            val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
-            val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
-            val sleepState = vm.sleepTimer.state
-            val canOpenCreator = canOpenCreatorPage(session, card)
-            val canOpenDetail = canOpenPlayerDetail(session, card)
-            val danmakuEnabled = vm.settings.danmakuEnabled
-            val buttons = remember(
-                session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail, danmakuEnabled, scale,
-            ) {
-                shortFeedButtons(
-                    session = session,
-                    clean = cleanScreen,
-                    speed = pb.speed,
-                    relatedCount = relatedCount,
-                    sleepState = sleepState,
-                    canOpenCreator = canOpenCreator,
-                    canOpenDetail = canOpenDetail,
-                    danmakuEnabled = danmakuEnabled,
-                    includeSwitchMode = true,
-                    videoScale = scale,
-                )
-            }
-            // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
-            // Hongguo's frame carries its own captions and cast cards, so there it waits for ← / 菜单 (#886).
-            val canShowProgress = session != null && !session.isLive
-            var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
-            val progress = if (canShowProgress) rememberPlaybackProgress(pb, session.sessionId, seekRevision) else PlaybackProgress(0L, 0L)
-            val durationMs = progress.durationMs
-            val hasProgress = canShowProgress && durationMs > 0L
-            val displayPositionMs = pointerSeekMs ?: progress.positionMs
-            fun seekToPosition(targetMs: Long) {
-                pb.seekTo(targetMs)
-                seekRevision++
-            }
-            val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
-            val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
-            val infoShown = !drawer && !options && chrome && !cleanScreen
-
-            ShortVideoStage(
-                vm = vm,
-                coverUrl = coverUrl,
-                modifier = Modifier.align(layout.alignment).size(layout.stageSize).clipToBounds(),
-                // requiredSize centers an oversized video inside the clipped stage without moving the controls.
-                tvSurfaceModifier = Modifier.requiredSize(layout.surfaceSize),
-                tvProgress = if (hasProgress && !cleanScreen && !vm.tvShortProgressHidden) {
-                    TvStageProgress(
-                        positionMs = displayPositionMs,
-                        durationMs = durationMs,
-                        expanded = infoShown || docked || !pb.isPlaying || pointerSeekMs != null,
-                        dragging = pointerSeekMs != null,
-                        onPointerSeek = { pointerSeekMs = it },
-                        onSeek = ::seekToPosition,
-                    )
-                } else null,
-            )
-            // Over the whole screen, not the narrow stage of a 9:16 video (#1017).
-            DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
-
-            FadingPanel(infoShown, Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
-                ShortRightPanelBox(layout, scrim = layout.rightPanelOverlapsStage) {
-                    InfoPanel(vm, session, buttons, positionMs = displayPositionMs, durationMs = if (hasProgress) durationMs else 0L)
-                }
-            }
-
-            if (docked) {
-                Box(
-                    Modifier.align(Alignment.CenterStart).fillMaxHeight()
-                        .background(Brush.horizontalGradient(listOf(Color(0xE6000000), Color(0xA6000000), Color.Transparent)))
-                        .padding(start = layout.edgeH, end = OVERLAY_SCRIM_FADE, top = layout.edgeV, bottom = layout.edgeV),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    ActionDock(
-                        vm = vm,
-                        buttons = buttons,
-                        maxWidth = layout.dockMaxWidth,
-                        positionMs = displayPositionMs,
-                        durationMs = if (hasProgress) durationMs else 0L,
-                        onSeek = if (hasProgress) ::seekToPosition else null,
-                    ) { cleanScreen = !cleanScreen }
-                }
-            }
-
-            val showClock = shouldShowTvPlayerClock(
-                vm.tvPlayerClockMode, chromeVisible = chrome || docked,
-                cleanScreen = cleanScreen, rightDrawerOpen = drawer || options,
-            )
-            TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
-            when {
-                drawer -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
-                    SideDrawer(vm, session)
-                }
-                options -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                        PlaybackOptionsPanel(vm, session, Modifier.fillMaxWidth())
+            val sidebarWidth = tvLiveSidebarWidth(maxWidth)
+            Row(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                    // Keep ShortVideoStage in one fixed Box slot for the whole feed session so portrait/landscape
+                    // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
+                    // always composite above the video with guaranteed width on every TV/projector resolution (#267).
+                    val scale = vm.settings.shortVideoScale
+                    val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
+                    val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
+                    val sleepState = vm.sleepTimer.state
+                    val canOpenCreator = canOpenCreatorPage(session, card)
+                    val canOpenDetail = canOpenPlayerDetail(session, card)
+                    val danmakuEnabled = vm.settings.danmakuEnabled
+                    val liveSidebarToggleState = if (sidebarSupported) sidebarPrefs.sidebarOpen else null
+                    val buttons = remember(
+                        session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail,
+                        danmakuEnabled, liveSidebarToggleState, scale,
+                    ) {
+                        shortFeedButtons(
+                            session = session,
+                            clean = cleanScreen,
+                            speed = pb.speed,
+                            relatedCount = relatedCount,
+                            sleepState = sleepState,
+                            canOpenCreator = canOpenCreator,
+                            canOpenDetail = canOpenDetail,
+                            danmakuEnabled = danmakuEnabled,
+                            liveSidebarOpen = liveSidebarToggleState,
+                            includeSwitchMode = true,
+                            videoScale = scale,
+                        )
                     }
+                    // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
+                    // Hongguo's frame carries its own captions and cast cards, so there it waits for ← / 菜单 (#886).
+                    val canShowProgress = session != null && !session.isLive
+                    var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
+                    val progress = if (canShowProgress) rememberPlaybackProgress(pb, session.sessionId, seekRevision) else PlaybackProgress(0L, 0L)
+                    val durationMs = progress.durationMs
+                    val hasProgress = canShowProgress && durationMs > 0L
+                    val displayPositionMs = pointerSeekMs ?: progress.positionMs
+                    fun seekToPosition(targetMs: Long) {
+                        pb.seekTo(targetMs)
+                        seekRevision++
+                    }
+                    val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
+                    val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
+                    val infoShown = !drawer && !options && chrome && !cleanScreen
+
+                    ShortVideoStage(
+                        vm = vm,
+                        coverUrl = coverUrl,
+                        modifier = Modifier.align(layout.alignment).size(layout.stageSize).clipToBounds(),
+                        // requiredSize centers an oversized video inside the clipped stage without moving the controls.
+                        tvSurfaceModifier = Modifier.requiredSize(layout.surfaceSize),
+                        tvProgress = if (hasProgress && !cleanScreen && !vm.tvShortProgressHidden) {
+                            TvStageProgress(
+                                positionMs = displayPositionMs,
+                                durationMs = durationMs,
+                                expanded = infoShown || docked || !pb.isPlaying || pointerSeekMs != null,
+                                dragging = pointerSeekMs != null,
+                                onPointerSeek = { pointerSeekMs = it },
+                                onSeek = ::seekToPosition,
+                            )
+                        } else null,
+                    )
+                    // Over the whole screen, not the narrow stage of a 9:16 video (#1017).
+                    if (showFloatingDanmaku) {
+                        DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
+                    }
+
+                    FadingPanel(infoShown, Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+                        ShortRightPanelBox(layout, scrim = layout.rightPanelOverlapsStage) {
+                            InfoPanel(vm, session, buttons, positionMs = displayPositionMs, durationMs = if (hasProgress) durationMs else 0L)
+                        }
+                    }
+
+                    if (docked) {
+                        Box(
+                            Modifier.align(Alignment.CenterStart).fillMaxHeight()
+                                .background(Brush.horizontalGradient(listOf(Color(0xE6000000), Color(0xA6000000), Color.Transparent)))
+                                .padding(start = layout.edgeH, end = OVERLAY_SCRIM_FADE, top = layout.edgeV, bottom = layout.edgeV),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            ActionDock(
+                                vm = vm,
+                                buttons = buttons,
+                                maxWidth = layout.dockMaxWidth,
+                                positionMs = displayPositionMs,
+                                durationMs = if (hasProgress) durationMs else 0L,
+                                onSeek = if (hasProgress) ::seekToPosition else null,
+                                onToggleLiveSidebar = if (sidebarSupported) toggleLiveSidebar else null,
+                            ) { cleanScreen = !cleanScreen }
+                        }
+                    }
+
+                    val showClock = shouldShowTvPlayerClock(
+                        vm.tvPlayerClockMode, chromeVisible = chrome || docked,
+                        cleanScreen = cleanScreen, rightDrawerOpen = drawer || options,
+                    )
+                    TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
+                    when {
+                        drawer -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
+                            SideDrawer(vm, session)
+                        }
+                        options -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                                PlaybackOptionsPanel(vm, session, Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+                if (sidebarOpen) {
+                    TvLiveDanmakuSidebar(
+                        items = resolveTvLiveDanmakuItems(pb),
+                        danmakuEnabled = vm.settings.danmakuEnabled,
+                        modifier = Modifier.width(sidebarWidth),
+                    )
                 }
             }
         }
@@ -2574,6 +2743,7 @@ internal sealed interface DockAction {
     data object OpenDetail : DockAction
     data object RelatedWorks : DockAction
     data object ToggleDanmaku : DockAction
+    data object ToggleLiveDanmakuSidebar : DockAction
     data object PlaybackOptions : DockAction
     data object SleepTimer : DockAction
     data object ToggleClean : DockAction
@@ -2610,6 +2780,7 @@ internal fun shortFeedButtons(
     canOpenCreator: Boolean = canOpenCreatorPage(session, null),
     canOpenDetail: Boolean = false,
     danmakuEnabled: Boolean? = null,
+    liveSidebarOpen: Boolean? = null,
     includeSwitchMode: Boolean = false,
     videoScale: VideoScaleMode? = null,
     /** Touch screens also share and download the video (#742). */
@@ -2659,6 +2830,9 @@ internal fun shortFeedButtons(
     if (danmakuEnabled != null && session?.danmaku?.supported == true) {
         add(DockButton("弹幕", DockAction.ToggleDanmaku, selected = danmakuEnabled, text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"))
     }
+    if (liveSidebarOpen != null && supportsTvLiveDanmakuSidebar(session)) {
+        add(DockButton("弹幕列表", DockAction.ToggleLiveDanmakuSidebar, selected = liveSidebarOpen, text = tvLiveSidebarToggleLabel(liveSidebarOpen)))
+    }
     session?.let { playbackOptionsText(it, speed, videoScale) }?.let { add(DockButton("画质倍速", DockAction.PlaybackOptions, text = it)) }
     add(
         DockButton(
@@ -2672,7 +2846,11 @@ internal fun shortFeedButtons(
     if (includeSwitchMode) add(DockButton("切换平台", DockAction.SwitchMode, text = "切换平台"))
 }
 
-private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
+private fun AppViewModel.pressDock(
+    action: DockAction,
+    toggleLiveSidebar: (() -> Unit)? = null,
+    toggleClean: () -> Unit,
+) = when (action) {
     is DockAction.Interact -> if (action.action == InteractAction.COLLECT) collectFromPlayer() else interact(action.action)
     DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session))
     DockAction.ShareVideo -> shareCurrentVideo()
@@ -2685,6 +2863,11 @@ private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) 
     DockAction.OpenDetail -> openCurrentPlayerDetail()
     DockAction.RelatedWorks -> openRelatedWorksDrawer()
     DockAction.ToggleDanmaku -> updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) }
+    DockAction.ToggleLiveDanmakuSidebar -> {
+        toggleLiveSidebar?.invoke()
+        if ((remote as? RemoteState.ShortFeed)?.phase == ShortPhase.ACTION_DOCK) intent(UiIntent.PickedFromList)
+        Unit
+    }
     DockAction.PlaybackOptions -> intent(UiIntent.OpenPlaybackOptions)
     DockAction.SleepTimer -> openSleepTimerModal()
     DockAction.ToggleClean -> toggleClean()
@@ -2774,6 +2957,7 @@ private fun ActionDock(
     positionMs: Long = 0L,
     durationMs: Long = 0L,
     onSeek: ((Long) -> Unit)? = null,
+    onToggleLiveSidebar: (() -> Unit)? = null,
     toggleClean: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
@@ -2825,10 +3009,12 @@ private fun ActionDock(
             )
         }
         buttons.forEachIndexed { index, button ->
+            val baseMod = if (!canSeek && index == 0) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth()
+            val mod = if (button.action == DockAction.ToggleLiveDanmakuSidebar) baseMod.testTag(TV_LIVE_SIDEBAR_TOGGLE_TAG) else baseMod
             PillButton(
                 button.text,
-                { vm.pressDock(button.action, toggleClean) },
-                if (!canSeek && index == 0) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth(),
+                { vm.pressDock(button.action, onToggleLiveSidebar, toggleClean) },
+                mod,
                 leading = button.icon,
                 selected = button.selected,
             )

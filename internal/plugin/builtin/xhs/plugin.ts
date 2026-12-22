@@ -5,7 +5,7 @@
 
 import {
   EDITH, SO, WWW, UA, IMAGE_REFERER,
-  signedRequest, ensureSession, authStatus as apiAuthStatus,
+  signedRequest, ensureSession, ensureQRSession, authStatus as apiAuthStatus,
   importCookie as apiImportCookie, logoutSession, currentA1, ApiError,
   qrCreate, qrUserinfo, qrFinalize, debugProbe, notePageCard,
 } from "./api";
@@ -1105,11 +1105,12 @@ export interface QRSession {
 // qrPoll 落到另一个 worker 时模块变量是空的，会误报「已过期」。
 const QR_KEY = "xhs_qr_session";
 
-// confirmedPolls：手机确认后已经试过几轮收尾。
-type ActiveQR = { id: string; qrId: string; code: string; expiresAt: number; confirmedPolls?: number };
+// confirmedPolls：手机确认后已经试过几轮收尾；verifyPolls：连续触发风控验证次数。
+type ActiveQR = { id: string; qrId: string; code: string; expiresAt: number; confirmedPolls?: number; verifyPolls?: number };
 
 // 手机确认后最多等这么多轮（宿主每 2 秒一轮）让账号会话到位，再不到就告诉用户。
 const QR_CONFIRM_POLLS = 6;
+const QR_VERIFY_POLLS = 2;
 
 const QR_HINT = "可用 小红书 App 或 微信 扫码登录";
 
@@ -1126,7 +1127,7 @@ function clearQR(): void {
 }
 
 export async function qrStart(): Promise<{ session_id: string; qr_url: string; expires_in_sec: number; hint: string }> {
-  await ensureSession();
+  await ensureQRSession();
   const qr = await qrCreate().catch((e) => { throw mapErr(e); });
   const sessionID = "xhs-qr-" + host.randomHex(8);
   const active: ActiveQR = { id: sessionID, qrId: qr.qrId, code: qr.code, expiresAt: Date.now() + 180000 };
@@ -1145,7 +1146,16 @@ export async function qrPoll(sessionID: string): Promise<{ status: string; messa
     return { status: "expired", message: "二维码已过期，请刷新" };
   }
   const { qrId, code } = active;
-  const { status: codeStatus, session } = await qrUserinfo(qrId, code).catch(() => ({ status: -1, session: "" }));
+  const { status: codeStatus, session, verify } = await qrUserinfo(qrId, code).catch(() => ({ status: -1, session: "", verify: false }));
+  if (verify) {
+    const vp = (active.verifyPolls || 0) + 1;
+    if (vp >= QR_VERIFY_POLLS) {
+      clearQR();
+      return { status: "failed", message: "小红书要求先完成安全验证，暂时不能在这里扫码登录。请刷新二维码重试，或改用「导入 Cookie」" };
+    }
+    kvSet(QR_KEY, JSON.stringify({ ...active, verifyPolls: vp }));
+    return { status: "waiting", message: "轮询失败（可能人机验证），重试中…" };
+  }
   if (codeStatus === 2) {
     let err: any = null;
     const done = await qrFinalize(qrId, code, session).catch((e) => { err = e; return false; });

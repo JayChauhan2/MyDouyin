@@ -772,18 +772,15 @@ func hgEnrichRecentEntries(seen, allFavs []hgTrackEntry, updates map[string]hgTr
 		e := &seen[i]
 		if fav, ok := favByID[e.SeriesID]; ok {
 			e.fill(fav.series())
+			e.EpisodeCount = max(e.EpisodeCount, fav.EpisodeCount)
 		}
 		if s, ok := updates[e.SeriesID]; ok {
 			e.drama = s.Drama
-			if e.EpisodeCount == 0 && s.LatestEpisodes > 0 {
-				e.EpisodeCount = s.LatestEpisodes
-			}
+			e.EpisodeCount = max(e.EpisodeCount, s.LatestEpisodes)
 		}
 		if d := details[e.SeriesID]; d != nil {
 			e.fill(d.series)
-			if e.EpisodeCount == 0 && len(d.episodes) > 0 {
-				e.EpisodeCount = len(d.episodes)
-			}
+			e.EpisodeCount = max(e.EpisodeCount, d.series.EpisodeCount, len(d.episodes))
 		}
 	}
 }
@@ -829,6 +826,10 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			allFavs[i].EpisodeCount = max(e.EpisodeCount, s.LatestEpisodes)
 			allFavs[i].update = s.badge()
 			allFavs[i].drama = s.Drama
+			if d := h.detailCache[e.SeriesID]; d != nil {
+				allFavs[i].fill(d.series)
+				allFavs[i].EpisodeCount = max(allFavs[i].EpisodeCount, d.series.EpisodeCount, len(d.episodes))
+			}
 		}
 		var counts [3]int
 		counts[hgFavSourceAll] = len(allFavs)

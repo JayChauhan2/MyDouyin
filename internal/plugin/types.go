@@ -455,6 +455,14 @@ type CatalogCard struct {
 	AuthorView      *CardAuthorView `json:"author_view,omitempty"`
 	MetaItems       []string        `json:"meta_items,omitempty"`
 	Actions         []CardAction    `json:"actions,omitempty"`
+	// Hover preview metadata (#1279): optional short preview video URL /
+	// headers, optional keyframe image URLs, and/or sprite-sheet preview frames.
+	PreviewURL     string            `json:"preview_url,omitempty"`
+	PreviewURLKind string            `json:"preview_url_kind,omitempty"`
+	PreviewHeaders map[string]string `json:"preview_headers,omitempty"`
+	PreviewImages  []string          `json:"preview_images,omitempty"`
+	PreviewVideo   *PreviewVideo     `json:"preview_video,omitempty"`
+	PreviewSprites *PreviewSprites   `json:"preview_sprites,omitempty"`
 }
 
 type FeedSection struct {
@@ -746,6 +754,9 @@ type LineOption struct {
 	PlaySessionID    string          `json:"play_session_id,omitempty"`
 	Subtitles        []SubtitleTrack `json:"subtitles,omitempty"`
 	AudioTracks      []AudioTrack    `json:"audio_tracks,omitempty"`
+	PreviewSprites   *PreviewSprites `json:"preview_sprites,omitempty"`
+	Storyboard       *PreviewSprites `json:"storyboard,omitempty"`
+	Thumbnails       *PreviewSprites `json:"thumbnails,omitempty"`
 }
 
 type EpisodeResolve struct {
@@ -777,6 +788,9 @@ type ResolvedStream struct {
 	DurationSec         float64           `json:"duration_sec,omitempty"`
 	PlaySessionID       string            `json:"play_session_id,omitempty"`
 	MediaSourceID       string            `json:"media_source_id,omitempty"`
+	PreviewSprites      *PreviewSprites   `json:"preview_sprites,omitempty"`
+	Storyboard          *PreviewSprites   `json:"storyboard,omitempty"`
+	Thumbnails          *PreviewSprites   `json:"thumbnails,omitempty"`
 }
 
 const (

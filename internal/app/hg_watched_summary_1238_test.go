@@ -56,12 +56,13 @@ func TestHGTrackWatchedSummaryLiveUpdate1238(t *testing.T) {
 			a.hgSelectRoot(hgRootTrack)
 			tt.Frame()
 
-			// Initially only doneA is watched in 我的追剧 (s2 keeps 苍穹传 unfinished).
-			hgShows(t, tt, []string{"已看完 (1)", "已看完：1 部，共 60 集"}, nil)
+			// Initially doneA (60) and s1 (20) are watched in 我的追剧 (#1315 keeps
+			// finished seasons of a partially-watched multi-season drama in 已看完).
+			hgShows(t, tt, []string{"已看完 (2)", "已看完：2 部，共 80 集"}, nil)
 
 			// Summary stays visible under 未看完 and 已看完 filters too.
 			hgClick(t, tt, "未看完 (2)")
-			hgShows(t, tt, []string{"已看完：1 部，共 60 集"}, nil)
+			hgShows(t, tt, []string{"已看完：2 部，共 80 集"}, nil)
 			hgClick(t, tt, "全部 (4)")
 
 			// Finish wipB's final episode through the real player: summary updates automatically.
@@ -84,9 +85,9 @@ func TestHGTrackWatchedSummaryLiveUpdate1238(t *testing.T) {
 			a.hgStopPlayer()
 			a.hgSelectRoot(hgRootTrack)
 			tt.Frame()
-			hgShows(t, tt, []string{"已看完 (2)", "已看完：2 部，共 62 集"}, nil)
+			hgShows(t, tt, []string{"已看完 (3)", "已看完：3 部，共 82 集"}, nil)
 
-			// Finish season 2 of 苍穹传: both seasons enter 已看完 together (+2 seasons, +50 eps).
+			// Finish season 2 of 苍穹传: s2 enters 已看完 (+1 season, +30 eps).
 			_ = h.hist.RecordProgress(s2, hg.Episode{ID: "s2-30", Index: 30, Duration: time.Minute}, 25*time.Second)
 			h.trackRev++
 			tt.Frame()

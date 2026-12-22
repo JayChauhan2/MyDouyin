@@ -277,6 +277,7 @@ type Message struct {
 	Share     Share // what it shares, its ID "" for none
 	Sticker   *Sticker
 	Picture   *DMPicture
+	Video     *DMVideo
 	Time      time.Time
 }
 
@@ -842,22 +843,26 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 		ch.LastIndexV2 = max(ch.LastIndexV2, m.IndexV2)
 		var body struct {
 			imTip
-			Text      string
-			ItemID    string     `json:"itemId"` // a shared work's
-			Title     string     `json:"content_title"`
-			Cover     addr       `json:"cover_url"`
-			Comment   string     // a shared comment's, on the work
-			Commenter string     `json:"comment_user_name"`
-			FileName  string     `json:"name"`
-			Resource  imResource `json:"resource_url"`
-			Poster    imResource `json:"poster"`
-			Image     addr       `json:"image_url"`
-			Inline    string     `json:"inline_pic"`
-			AweType   int        `json:"aweType"`
-			Name      string     `json:"display_name"`
-			Width     int        `json:"width"`
-			Height    int        `json:"height"`
-			URL       struct {
+			Text        string
+			ItemID      flexID     `json:"itemId"` // a shared work's
+			ItemIDSnake flexID     `json:"item_id"`
+			AwemeID     flexID     `json:"aweme_id"`
+			Title       string     `json:"content_title"`
+			Cover       addr       `json:"cover_url"`
+			Comment     string     // a shared comment's, on the work
+			Commenter   string     `json:"comment_user_name"`
+			FileName    string     `json:"name"`
+			Resource    imResource `json:"resource_url"`
+			Poster      imResource `json:"poster"`
+			Video       imVideo    `json:"video"`
+			VideoURL    addr       `json:"video_url"`
+			Image       addr       `json:"image_url"`
+			Inline      string     `json:"inline_pic"`
+			AweType     int        `json:"aweType"`
+			Name        string     `json:"display_name"`
+			Width       int        `json:"width"`
+			Height      int        `json:"height"`
+			URL         struct {
 				addr
 				URI string `json:"uri"`
 			} `json:"url"`
@@ -867,6 +872,7 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 		}
 		json.Unmarshal(content, &body)
 		body.Tips = body.imTip.text()
+		itemID := cmp.Or(strings.TrimSpace(string(body.ItemID)), strings.TrimSpace(string(body.ItemIDSnake)), strings.TrimSpace(string(body.AwemeID)))
 		switch {
 		case kind == 1 || body.Tips != "":
 			m.Tip, m.Text = true, body.Tips
@@ -876,6 +882,7 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 		case kind == 30:
 			m.Text = "[视频]"
 			m.Picture = body.Poster.picture(content, body.Inline, true, body.Cover.URLs)
+			m.Video = body.Video.video(content, body.Width, body.Height, body.VideoURL.URLs)
 		case kind == 150:
 			m.Text = strings.TrimSpace("[文件] " + body.FileName)
 		case kind == 5 || kind == 51 || body.AweType >= 500 && body.AweType <= 508 || body.AweType == 510:
@@ -898,8 +905,8 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			}
 		case body.Text != "":
 			m.Text = body.Text
-		case body.ItemID != "":
-			m.Share = Share{ID: body.ItemID, Album: kind == 77, Title: strings.TrimSpace(body.Title), Cover: body.Cover.first(),
+		case itemID != "":
+			m.Share = Share{ID: itemID, Album: kind == 77, Title: strings.TrimSpace(body.Title), Cover: body.Cover.first(),
 				Comment: body.Comment, Commenter: body.Commenter}
 			switch {
 			case body.Comment != "":

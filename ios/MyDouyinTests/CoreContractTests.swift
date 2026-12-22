@@ -168,7 +168,7 @@ final class CoreContractTests: XCTestCase {
     @MainActor
     func testDouyinVerificationPassesOnlyOnARealAnswer() {
         let passed = { (status: Int, header: String, body: String) in
-            DouyinVerificationViewController.probePassed(status: status, verifyHeader: header, body: body)
+            DouyinVerifyProbe.passed(status: status, verifyHeader: header, body: body)
         }
         XCTAssertTrue(passed(200, "", #"{"status_code":0,"comments":[]}"#))
         XCTAssertTrue(passed(200, "", #"{"status_code":0,"verify_data":{},"nil_info":{"search_nil_type":"no_result"}}"#))

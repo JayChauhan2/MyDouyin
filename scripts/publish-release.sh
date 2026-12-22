@@ -5,7 +5,7 @@ repo=${MYDOUYIN_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 build_root="$repo/build.noindex"
 bucket=${R2_BUCKET:-almago-releases}
 prefix=${R2_PREFIX:-mydouyin}
-public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
+public_url=${R2_PUBLIC_URL:-https://mydouyin.pages.dev/mydouyin}
 gh_repo=${GH_REPO:-margbug01/MyDouyin}
 
 release_dir=""
@@ -305,7 +305,7 @@ print()
 print(body)
 print("\n---\nmacOS 需要 13 Ventura 及以上（Apple Silicon 选 `arm64.dmg`，Intel 选 `amd64.dmg`；macOS 12 Monterey 及更早版本暂不支持）。")
 print("macOS 13 Ventura or later is required (Apple Silicon: `arm64.dmg`, Intel: `amd64.dmg`; macOS 12 Monterey and earlier are not supported yet).")
-print(f"\nCloudflare R2 加速源：`{url}/`")
+print(f"\n国内非 CF 备用直连镜像（无代理时可用）：`https://wget.la/https://github.com/{gh_repo}/releases/latest/download/`（官网 [多线路下载](https://mydouyin.pages.dev/#install) 亦支持一键切换线路）")
 print("\n喜欢 MyDouyin 的话，可以在 [爱发电](https://afdian.com/a/margbug01) 支持开发。Like MyDouyin? Sponsor it on [Afdian](https://afdian.com/a/margbug01).")
 PY
     printf 'Creating GitHub Release %s...\n' "$tag"

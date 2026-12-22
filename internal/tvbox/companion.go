@@ -59,7 +59,7 @@ var (
 
 // engineManifestURL lists the official engine package of each platform, so
 // installing needs no path or URL from the user.
-var engineManifestURL = "https://dl.imclawd.tech/mydouyin/tvbox-engine.json"
+var engineManifestURL = "https://mydouyin.pages.dev/mydouyin/tvbox-engine.json"
 
 // enginePackage is one platform's entry in the engine manifest, keyed by
 // GOOS-GOARCH under "packages".

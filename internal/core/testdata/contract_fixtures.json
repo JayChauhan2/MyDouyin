@@ -573,6 +573,33 @@
       }
     ]
   },
+  "douyinShareFriends": {
+    "friends": [
+      {
+        "id": "sec-alice",
+        "uid": "1001",
+        "name": "阿明",
+        "nickname": "小明同学",
+        "avatar": "http://127.0.0.1:43210/api/v1/image?source=douyin\u0026url=a"
+      },
+      {
+        "id": "558899",
+        "name": "家人群",
+        "avatar": "http://127.0.0.1:43210/api/v1/image?source=douyin\u0026url=g",
+        "group": true
+      }
+    ]
+  },
+  "douyinShareRequest": {
+    "videoId": "7345678901234567890",
+    "targetId": "sec-alice",
+    "name": "阿明",
+    "avatar": "https://p3.douyinpic.com/aweme-avatar/a1.jpg",
+    "note": "快看这个视频"
+  },
+  "douyinShareResult": {
+    "ok": true
+  },
   "downloadRequest": {
     "source": "bili",
     "id": "BV1xx411c7mD",

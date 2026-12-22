@@ -34,7 +34,7 @@ Android TV 同步涵盖全部十种内置模式（六大分类组：短视频 / 
 
 ### 1. 选择对应的 APK
 
-从 [官网国内加速下载页](https://mydouyin.pages.dev/#install)、Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/` 或 **[GitHub 移动端最新版（`mobile-latest`）](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** 下载：
+从 [官网国内加速下载页](https://mydouyin.pages.dev/#install) 或 **[GitHub 移动端最新版（`mobile-latest`）](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** 下载：
 
 - **通用标准版（Android 6.0+）**：不确定芯片架构直接选 `mydouyin-tv-<版本>-universal.apk`；确认电视/手机为 64 位系统可选更小的 `arm64-v8a`，32 位系统选 `armeabi-v7a`（很多电视芯片为 64 位但系统为 32 位，装错会提示无法安装）。暂不支持 x86 盒子。
 - **Android 5.1（API 22）老电视专用版**：下载 `mydouyin-tv-api22-<版本>-<架构>.apk`（独立包名 `dev.margbug.mydouyin.tv.legacy`，可与标准版共存）。因老系统自带 WebView 过旧，网页登录和 YouTube 可能受限，请改用扫码或客厅伴侣登录。

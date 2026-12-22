@@ -48,14 +48,23 @@ class PhoneDmTest {
     private val server = MockWebServer()
     private val requests = CopyOnWriteArrayList<String>()
     private val plays = CopyOnWriteArrayList<PlayRequest>()
+    @Volatile private var verifyNextPlay = false
     private val conversation = DmConversation("0:1:111:222", "小明", lastText = "看这个", lastAt = 1_765_764_000_000, unread = 2)
 
     @Before
     fun setUp() {
+        verifyNextPlay = false
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val url = request.requestUrl ?: return MockResponse().addHeader("Connection", "close").setResponseCode(404)
                 requests += url.encodedPath + (url.query?.let { "?$it" } ?: "")
+                if (url.encodedPath == "/api/v1/play" && verifyNextPlay) {
+                    val req = CoreJson.decodeFromString(PlayRequest.serializer(), request.body.readUtf8())
+                    plays += req
+                    return MockResponse().addHeader("Connection", "close").setResponseCode(503).setBody(
+                        """{"error":{"code":"need_verify","message":"抖音要求先完成验证","action":"companion","verify":{"pageUrl":"https://www.douyin.com/user/self","probeUrl":"https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${req.id}"}}}""",
+                    )
+                }
                 val body = when (url.encodedPath) {
                     "/api/v1/douyin/dms" -> CoreJson.encodeToString(
                         DmInbox(listOf(if (requests.any { it.startsWith("/api/v1/douyin/dms/") }) conversation.copy(unread = 0) else conversation)),
@@ -70,6 +79,10 @@ class PhoneDmTest {
                                     kind = DmKind.SHARE, text = "看这个", at = 1_765_764_000_000,
                                     share = MediaCard(Mode.DOUYIN, "v42", "猫猫视频", isVertical = true),
                                 ),
+                                DmMessage(
+                                    kind = DmKind.SHARE, text = "[视频]", at = 1_765_764_010_000,
+                                    share = MediaCard(Mode.DOUYIN, "dmvideo:abc123", "私信直发视频", isVertical = true),
+                                ),
                             ),
                         ),
                     )
@@ -78,6 +91,7 @@ class PhoneDmTest {
                         plays += req
                         CoreJson.encodeToString(PlaySession("s1", Mode.DOUYIN, req.id, streamUrl = server.url("/v.mp4").toString()))
                     }
+                    "/api/v1/auth/douyin/verified" -> "{}"
                     else -> "{}"
                 }
                 return MockResponse().addHeader("Connection", "close").setBody(body)
@@ -136,7 +150,7 @@ class PhoneDmTest {
 
         composeRule.onNodeWithText("猫猫视频").performClick()
         waitFor { plays.isNotEmpty() }
-        assertEquals("v42", plays.single().id)
+        assertEquals("v42", plays.first().id)
 
         composeRule.runOnIdle {
             vm.intent(dev.margbug.mydouyin.tv.remote.UiIntent.ClosePlayer)
@@ -154,5 +168,54 @@ class PhoneDmTest {
         assertEquals("12月14日", dmTimeLabel(now - 24 * 3_600_000, now, zone))
         assertEquals("2024年12月14日", dmTimeLabel(now - 366L * 24 * 3_600_000, now, zone))
         assertEquals("", dmTimeLabel(0, now, zone))
+    }
+
+    @Test
+    fun dmDirectVideoAttachmentAndThreadQueueHandOffToPlay1324() {
+        val vm = createReadyVm()
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.runOnIdle { vm.selectMode(Mode.DOUYIN) }
+        waitFor { vm.mode == Mode.DOUYIN }
+
+        composeRule.onNodeWithContentDescription("私信").performClick()
+        waitFor { vm.dm?.inbox is Load.Ready }
+        composeRule.onNode(hasContentDescription("小明，2 条未读")).performClick()
+        waitFor { vm.dm?.thread?.load is Load.Ready }
+
+        composeRule.onNodeWithText("私信直发视频").performClick()
+        waitFor { plays.any { it.id == "dmvideo:abc123" } }
+        assertEquals(Mode.DOUYIN, plays.last().source)
+        assertEquals(listOf("v42", "dmvideo:abc123"), vm.playbackQueue?.cards?.map { it.id })
+        assertEquals(1, vm.playbackQueue?.index)
+    }
+
+    @Test
+    fun dmPlayVerificationChallengeRetriesAndDismissClosesEmptyPlayer1324() {
+        val vm = createReadyVm()
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.runOnIdle { vm.selectMode(Mode.DOUYIN) }
+        waitFor { vm.mode == Mode.DOUYIN }
+
+        verifyNextPlay = true
+        composeRule.onNodeWithContentDescription("私信").performClick()
+        waitFor { vm.dm?.inbox is Load.Ready }
+        composeRule.onNode(hasContentDescription("小明，2 条未读")).performClick()
+        waitFor { vm.dm?.thread?.load is Load.Ready }
+
+        composeRule.onNodeWithText("猫猫视频").performClick()
+        waitFor { vm.verification != null }
+        assertTrue(vm.verification!!.challenge.probeUrl.contains("aweme_id=v42"))
+
+        // Dismissing verification without passing closes the empty player instead of leaving it stuck.
+        composeRule.runOnIdle { vm.closeVerification() }
+        waitFor { vm.verification == null && vm.remote is dev.margbug.mydouyin.tv.remote.RemoteState.Browse }
+
+        // Passing verification retries play automatically and resolves the DM video.
+        composeRule.onNodeWithText("猫猫视频").performClick()
+        waitFor { vm.verification != null }
+        verifyNextPlay = false
+        composeRule.runOnIdle { vm.verificationPassed() }
+        waitFor { vm.verification == null && plays.count { it.id == "v42" } == 3 }
+        assertTrue(requests.any { it == "/api/v1/auth/douyin/verified" })
     }
 }

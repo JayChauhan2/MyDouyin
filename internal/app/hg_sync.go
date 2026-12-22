@@ -532,6 +532,8 @@ func hgMergedProgress(h *hgApp, seriesID string) (hg.WatchEntry, bool) {
 			if local.Duration == 0 && local.EpisodeIndex == cloud.EpisodeIndex && cloud.Duration > 0 {
 				local.Duration = cloud.Duration
 			}
+			local.EpisodeCount = max(local.EpisodeCount, cloud.EpisodeCount)
+			local.AlbumID = cmp.Or(local.AlbumID, cloud.Series.AlbumID)
 		}
 		return local, hasLocal
 	}
@@ -582,9 +584,7 @@ func hgApplyCloudProgress(local hg.WatchEntry, cloud hg.CloudProgress) hg.WatchE
 	e.AlbumID = cmp.Or(local.AlbumID, cloud.Series.AlbumID)
 	e.Title = hgFirstNonEmpty(local.Title, cloud.Series.Title)
 	e.CoverURL = hgFirstNonEmpty(local.CoverURL, cloud.Series.CoverURL)
-	if e.EpisodeCount == 0 {
-		e.EpisodeCount = cloud.EpisodeCount
-	}
+	e.EpisodeCount = max(e.EpisodeCount, cloud.EpisodeCount)
 	e.MarkCloudProgress(cloud.EpisodeIndex, cloud.Position, cloud.Duration)
 	e.Positions = maps.Clone(local.Positions)
 	e.SetEpisodeProgress(cloud.EpisodeID, cloud.EpisodeIndex, cloud.Position)
@@ -927,9 +927,7 @@ func hgMergeHistory(hist *hg.HistoryStore, cloud []hg.CloudProgress) []hgTrackEn
 					out[i].UpdatedAt = p.UpdatedAt // watched there last, not as far
 				}
 			}
-			if out[i].EpisodeCount == 0 {
-				out[i].EpisodeCount = p.EpisodeCount
-			}
+			out[i].EpisodeCount = max(out[i].EpisodeCount, p.EpisodeCount)
 		} else {
 			i = len(out)
 			at[p.Series.ID] = i

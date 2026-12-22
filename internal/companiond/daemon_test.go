@@ -700,7 +700,8 @@ func TestAccountsCookieImportsLogoutAndQRFlows(t *testing.T) {
 		"Content-Type":  "application/json",
 	}
 
-	// Verify GET /admin/api/accounts lists all 10 built-in platforms + builtin CapCookieAuth dongpian initially logged out.
+	// Verify GET /admin/api/accounts lists all 10 built-in platforms + all 6 official CapCookieAuth plugins
+	// (dongpian, weread, xhs, zhihu, twitter, ins) initially logged out.
 	resp, raw := doAdminReq(t, nil, http.MethodGet, srv.AdminURL()+"/admin/api/accounts", authHdr, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET accounts status=%d body=%s", resp.StatusCode, raw)
@@ -708,8 +709,21 @@ func TestAccountsCookieImportsLogoutAndQRFlows(t *testing.T) {
 	var listResp struct {
 		Accounts []AccountView `json:"accounts"`
 	}
-	if err := json.Unmarshal(raw, &listResp); err != nil || len(listResp.Accounts) != 12 {
+	if err := json.Unmarshal(raw, &listResp); err != nil || len(listResp.Accounts) != 16 {
 		t.Fatalf("accounts count = %d, err=%v", len(listResp.Accounts), err)
+	}
+	havePlatforms := map[string]AccountView{}
+	for _, a := range listResp.Accounts {
+		havePlatforms[a.Platform] = a
+	}
+	for _, wantID := range []string{"dongpian", "weread", "xhs", "zhihu", "twitter", "ins"} {
+		a, ok := havePlatforms[wantID]
+		if !ok || !a.SupportsCookie || a.LoggedIn {
+			t.Fatalf("expected logged-out cookie-auth plugin account %q, got %+v (ok=%v)", wantID, a, ok)
+		}
+	}
+	if havePlatforms["twitter"].CookieHint == "" {
+		t.Fatal("expected twitter account card to include cookieHint")
 	}
 
 	// Test pure-Go QR flows (bili, ximalaya, huya, douyu): PNG data URL + poll lifecycle.
@@ -814,6 +828,31 @@ func TestAccountsCookieImportsLogoutAndQRFlows(t *testing.T) {
 			platform: "renren",
 			payload:  `{"token":"rr_jwt_token_123"}`,
 			relFile:  "Douyin/renren-session.json",
+		},
+		{
+			platform: "twitter",
+			payload:  "auth_token=tw_auth_token_abc; ct0=tw_csrf_token_xyz; twid=u%3D123456",
+			relFile:  "Douyin/twitter-session.json",
+		},
+		{
+			platform: "ins",
+			payload:  "sessionid=ig_sess_123; ds_user_id=98765",
+			relFile:  "Douyin/ins-session.json",
+		},
+		{
+			platform: "xhs",
+			payload:  "web_session=xhs_web_sess_123; a1=xhs_a1",
+			relFile:  "Douyin/xhs-session.json",
+		},
+		{
+			platform: "zhihu",
+			payload:  "z_c0=zh_token_123; d_c0=zh_dc0",
+			relFile:  "Douyin/zhihu-session.json",
+		},
+		{
+			platform: "weread",
+			payload:  "wr_skey=wr_secret_123; wr_vid=556677",
+			relFile:  "Douyin/weread-session.json",
 		},
 	}
 

@@ -1053,4 +1053,36 @@ class ContractJsonTest {
         val ev = CoreEvent.parse("""{"type":"plugin.settings_updated","payload":{"mode":"emby","reload":true}}""")
         assertEquals(CoreEvent.PluginSettingsUpdated(Mode.of("emby"), reload = true), ev)
     }
+
+    @Test
+    fun douyinShareContract() {
+        val friendsResp: DouyinShareFriends = fixture("douyinShareFriends", DouyinShareFriends.serializer())
+        assertEquals(2, friendsResp.friends.size)
+        val friend: DouyinShareFriend = friendsResp.friends[0]
+        assertEquals("sec-alice", friend.id)
+        assertEquals("1001", friend.uid)
+        assertEquals("阿明", friend.name)
+        assertEquals("小明同学", friend.nickname)
+        assertFalse(friend.group)
+        assertEquals("u|sec-alice", friend.cacheKey)
+        val group: DouyinShareFriend = friendsResp.friends[1]
+        assertEquals("558899", group.id)
+        assertEquals("家人群", group.name)
+        assertTrue(group.group)
+        assertEquals("g|558899", group.cacheKey)
+
+        val shareReq: DouyinShareRequest = fixture("douyinShareRequest", DouyinShareRequest.serializer())
+        assertEquals("7345678901234567890", shareReq.videoId)
+        assertEquals("sec-alice", shareReq.targetId)
+        assertEquals("阿明", shareReq.name)
+        assertEquals("https://p3.douyinpic.com/aweme-avatar/a1.jpg", shareReq.avatar)
+        assertEquals("快看这个视频", shareReq.note)
+        assertFalse(shareReq.group)
+
+        val shareRes: DouyinShareResult = fixture("douyinShareResult", DouyinShareResult.serializer())
+        assertTrue(shareRes.ok)
+        assertFalse(shareRes.unconfirmed)
+        assertEquals("", shareRes.noteError)
+        assertEquals("", shareRes.message)
+    }
 }

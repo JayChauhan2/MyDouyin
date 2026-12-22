@@ -165,9 +165,10 @@ func TestHGMyFollowingAllOrdersUnwatchedBeforeCompleted1251(t *testing.T) {
 			})
 
 			// 5. 最近观看 stays chronological (finished wipFirst and doneNew remain
-			// ahead of older unfinished recentWip).
+			// ahead of older unfinished recentWip) and agrees with 我的追剧 that
+			// doneOld (now 10/15 after the update) is unfinished (#1315).
 			hgClick(t, tt, "最近观看 (5)")
-			hgShows(t, tt, []string{"全部 (5)", "未看完 (1)", "已看完 (4)", "已看完：4 部，共 62 集"}, nil)
+			hgShows(t, tt, []string{"全部 (5)", "未看完 (2)", "已看完 (3)", "已看完：3 部，共 52 集"}, nil)
 			assertHGTrackOrder(t, tt, waterfall, []string{
 				wipFirst.Title, doneNew.Title, recentWip.Title, doneMid.Title, doneOld.Title,
 			})

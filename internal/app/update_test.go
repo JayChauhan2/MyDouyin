@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/netproxy"
 )
 
 // A newer version shows as a compact pill in the top-right bar (never over the
@@ -385,5 +388,34 @@ func TestUpdateDialogSponsorOpensAfdian(t *testing.T) {
 	}
 	if !a.upd.dialogOpen {
 		t.Fatal("sponsoring should not close the update dialog")
+	}
+}
+
+func TestUpdateFormatsMirrorUnreachableErrorConcisely(t *testing.T) {
+	t.Parallel()
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 8)})
+	tt := newTester(a)
+	pump := func(what string) {
+		select {
+		case fn := <-a.posted:
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: nothing came back", what)
+		}
+		tt.Frame()
+	}
+
+	mirrorErr := &netproxy.MirrorError{
+		Name: "update-darwin-arm64.json",
+		Attempts: []netproxy.MirrorAttempt{
+			{Mirror: "mydouyin.pages.dev", Err: errors.New("dial tcp [::1]:443: connect: connection refused")},
+			{Mirror: "github.com", Err: errors.New("dial tcp [::1]:443: connect: connection refused")},
+		},
+	}
+	a.upd.check = func(context.Context) (*release, error) { return nil, mirrorErr }
+	a.checkUpdate(true)
+	pump("manual check mirror error")
+	if !strings.Contains(a.upd.checkErr, "检查失败：所有更新源均不可达") || strings.Contains(a.upd.checkErr, "[::1]:443") {
+		t.Fatalf("checkErr = %q, want concise mirror error", a.upd.checkErr)
 	}
 }

@@ -19,8 +19,10 @@ final class NovelReaderViewController: UIViewController {
     private var panDirection: Int = 0 // +1 forward (drag left), -1 backward (drag right)
     private var panPeekView: UIView?
     private var panPeekIsCrossChapter = false
+    private var panPeekIsUpdateCheck = false
     private var panCancelledForHUD = false
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
+    private let checkUpdatesButton = UIButton(type: .system)
     /// The chapter laid out for `pageHost`'s size; rebuilt when its text, font, colours or size change.
     private var pages: ChapterPages?
     private var pageIndex = 0
@@ -71,11 +73,42 @@ final class NovelReaderViewController: UIViewController {
     private var toc: [EpisodeItem] = []
     private var loadToken = 0
     private var isChapterLoading = false
+    private var isCheckingUpdates = false
+    private var tocLoadTask: Task<Void, Never>?
+    private var updateCheckTask: Task<Void, Never>?
     private let tts: FanqieAudioPlayer
     private var spokenParagraph: Int?
     /// Whether TTS should go on reading once the next chapter has loaded.
     private var continueTTSAfterLoad = false
     private var usesCore: Bool { store.coreRepository != nil }
+
+    /// Read-only snapshots for tests and diagnostics.
+    var currentChapterData: ReadChapterData { chapterData }
+    var currentTOC: [EpisodeItem] { toc }
+    var isCheckUpdatesButtonVisible: Bool { !checkUpdatesButton.isHidden }
+
+    /// End-of-chapter/book footer text matching Android #1319 (`readerEndFooterText`).
+    nonisolated static func endOfChapterText(
+        hasNextChapter: Bool,
+        bookStatus: String,
+        supportsUpdateCheck: Bool
+    ) -> String {
+        if hasNextChapter {
+            return "本章完 · 继续翻页进入下一章"
+        }
+        if bookStatus == "已完结" {
+            return "全书完"
+        }
+        return supportsUpdateCheck ? "已读到最新章节 · 再翻一页检查更新" : "已读到最新章节"
+    }
+
+    nonisolated static func endOfBookToast(bookStatus: String) -> String {
+        bookStatus == "已完结" ? "全书完" : "已读到最新章节"
+    }
+
+    nonisolated static func tocRefreshToast(addedCount: Int) -> String {
+        addedCount > 0 ? "已更新至最新目录（新增 \(addedCount) 章）" : "已是最新目录"
+    }
 
     private var accentColor: UIColor { Theme.accent(for: book.source) }
     /// Official read-aloud voices are 番茄's own (/api/v1/fanqie/audio); any other book reads in
@@ -206,6 +239,8 @@ final class NovelReaderViewController: UIViewController {
         if isBeingDismissed || isMovingFromParent {
             stopAutoTurnTimer()
             stopClockTimer()
+            tocLoadTask?.cancel()
+            updateCheckTask?.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
             tts.stop()
         }
@@ -239,6 +274,25 @@ final class NovelReaderViewController: UIViewController {
         loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingSpinner)
 
+        var checkCfg = UIButton.Configuration.filled()
+        checkCfg.cornerStyle = .capsule
+        checkCfg.image = UIImage(
+            systemName: "arrow.clockwise",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        )
+        checkCfg.imagePadding = 6
+        checkCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+        checkCfg.attributedTitle = AttributedString(
+            "检查新章节",
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)])
+        )
+        checkUpdatesButton.configuration = checkCfg
+        checkUpdatesButton.isHidden = true
+        checkUpdatesButton.accessibilityLabel = "检查新章节"
+        checkUpdatesButton.addTarget(self, action: #selector(didTapCheckUpdates), for: .touchUpInside)
+        checkUpdatesButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(checkUpdatesButton)
+
         let maxMeasure = pageHost.widthAnchor.constraint(lessThanOrEqualToConstant: 660)
         let maxFrameWidth = pageHost.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -44)
         let fullWidth = pageHost.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -44)
@@ -254,6 +308,10 @@ final class NovelReaderViewController: UIViewController {
 
             loadingSpinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             loadingSpinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+
+            checkUpdatesButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            checkUpdatesButton.bottomAnchor.constraint(equalTo: footerBar.topAnchor, constant: -14),
+            checkUpdatesButton.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
@@ -604,6 +662,13 @@ final class NovelReaderViewController: UIViewController {
             btn.configuration = cfg
         }
 
+        var checkCfg = checkUpdatesButton.configuration
+        checkCfg?.baseBackgroundColor = colors.surface
+        checkCfg?.baseForegroundColor = accentColor
+        checkCfg?.background.strokeColor = accentColor.withAlphaComponent(0.45)
+        checkCfg?.background.strokeWidth = 1
+        checkUpdatesButton.configuration = checkCfg
+
         for (idx, theme) in ReaderPaperTheme.allCases.enumerated() where themeSwatchButtons.indices.contains(idx) {
             let swatch = themeSwatchButtons[idx]
             let swatchColors = Theme.readerColors(for: theme)
@@ -638,6 +703,10 @@ final class NovelReaderViewController: UIViewController {
 
     private var hasNextChapter: Bool {
         usesCore ? !chapterData.nextItemId.isEmpty : currentChapterIndex + 1 < chapterTitles.count
+    }
+
+    private var canCheckForNewChapters: Bool {
+        usesCore && book.source == .fanqie && !hasNextChapter && chapterData.bookStatus != "已完结"
     }
 
     /// Shows `chapterData` at the page `target` names, turning to it when `turn` says how.
@@ -692,6 +761,18 @@ final class NovelReaderViewController: UIViewController {
         for paragraph in chapterData.locked ? [] : chapterData.paragraphs {
             starts.append(text.length + (text.length > 0 ? 1 : 0))
             append(paragraph, font: bodyFont, color: colors.ink, style: body)
+        }
+        if !chapterData.locked && !chapterData.paragraphs.isEmpty {
+            let footerText = Self.endOfChapterText(
+                hasNextChapter: hasNextChapter,
+                bookStatus: chapterData.bookStatus,
+                supportsUpdateCheck: usesCore && book.source == .fanqie
+            )
+            let footerStyle = NSMutableParagraphStyle()
+            footerStyle.paragraphSpacingBefore = fontSize * 1.4
+            footerStyle.paragraphSpacing = fontSize * 0.6
+            footerStyle.alignment = .center
+            append(footerText, font: Theme.Font.meta(), color: colors.inkDim, style: footerStyle)
         }
         return (text, starts)
     }
@@ -760,7 +841,21 @@ final class NovelReaderViewController: UIViewController {
 
         updateFooterProgressLabel(pagesCount: pages.count)
         fontSizeLabel.text = "\(Int(fontSize))"
+        syncCheckUpdatesButton()
         syncAutoTurnTimer()
+    }
+
+    private func syncCheckUpdatesButton() {
+        let onLastPage = pages.map { pageIndex >= $0.count - 1 } ?? false
+        let visible = canCheckForNewChapters && !isChapterLoading && !isHUDVisible && onLastPage
+        checkUpdatesButton.isHidden = !visible
+        checkUpdatesButton.isEnabled = !isCheckingUpdates
+        var cfg = checkUpdatesButton.configuration
+        cfg?.attributedTitle = AttributedString(
+            isCheckingUpdates ? "正在检查新章节…" : "检查新章节",
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)])
+        )
+        checkUpdatesButton.configuration = cfg
     }
 
     private func updateFooterProgressLabel(pagesCount: Int) {
@@ -803,7 +898,7 @@ final class NovelReaderViewController: UIViewController {
     }
 
     /// One page on, or into the next chapter's first page; back lands on the previous chapter's last.
-    private func turnPage(forward: Bool, vertical: Bool) {
+    func turnPage(forward: Bool, vertical: Bool) {
         guard let pages, !isChapterLoading else { return }
         let turn = PageTurn(forward: forward, vertical: vertical)
         if forward {
@@ -812,8 +907,10 @@ final class NovelReaderViewController: UIViewController {
                 saveProgress()
             } else if hasNextChapter {
                 transitionToChapter(currentChapterIndex + 1, landing: .first, turn: turn)
+            } else if canCheckForNewChapters {
+                checkForNewChapters(advanceToNext: true, turn: turn)
             } else {
-                ToastPresenter.show("已是最新章节", in: self)
+                ToastPresenter.show(Self.endOfBookToast(bookStatus: chapterData.bookStatus), in: self)
             }
         } else {
             if pageIndex > 0 {
@@ -835,21 +932,26 @@ final class NovelReaderViewController: UIViewController {
         guard let repository = store.coreRepository else { return }
         let requested = currentChapterIndex
         let resumes = requested == 0 || requested == max(0, book.episode - 1)
+        let shouldRefresh = book.source == .fanqie
         if resumes {
-            loadChapter(itemId: "")
+            loadChapter(itemId: "", refresh: shouldRefresh)
         } else {
             isChapterLoading = true
             loadingSpinner.startAnimating()
         }
         let book = book
-        Task { [weak self] in
-            let detail = try? await repository.detail(for: book)
-            guard let self else { return }
+        tocLoadTask?.cancel()
+        tocLoadTask = Task { [weak self] in
+            let detail = try? await repository.detail(for: book, refresh: shouldRefresh)
+            guard !Task.isCancelled, let self else { return }
             self.toc = detail?.routes.first?.episodes ?? []
             if !resumes {
                 let itemId = self.toc.indices.contains(requested) ? self.toc[requested].id : ""
-                self.loadChapter(itemId: itemId)
+                self.loadChapter(itemId: itemId, refresh: shouldRefresh)
             } else if !self.isChapterLoading {
+                if let detail {
+                    self.syncCurrentChapterFromDetail(detail)
+                }
                 // The TOC fills in the chapter count; stay on the page.
                 self.renderChapter(at: .character(self.pages.map { $0.characterRange(of: self.pageIndex).location } ?? 0))
             }
@@ -858,18 +960,21 @@ final class NovelReaderViewController: UIViewController {
 
     /// Fetches chapter `itemId` ("" for where the book was left, at its paragraph) and shows it at
     /// `landing`, turning to it when `turn` says how.
-    private func loadChapter(itemId: String, landing: PageTarget = .first, turn: PageTurn? = nil) {
+    private func loadChapter(itemId: String, landing: PageTarget = .first, turn: PageTurn? = nil, refresh: Bool = false) {
         guard let repository = store.coreRepository else { return }
         saveProgress()
+        updateCheckTask?.cancel()
+        isCheckingUpdates = false
         loadToken += 1
         let token = loadToken
         isChapterLoading = true
+        syncCheckUpdatesButton()
         loadingSpinner.startAnimating()
         let bookId = book.id
         let mode = book.source
         Task { [weak self] in
             do {
-                let chapter = try await repository.chapter(mode: mode, bookId: bookId, itemId: itemId)
+                let chapter = try await repository.chapter(mode: mode, bookId: bookId, itemId: itemId, refresh: refresh)
                 guard let self, token == self.loadToken else { return }
                 self.finishLoading()
                 self.chapterData = chapter
@@ -893,9 +998,147 @@ final class NovelReaderViewController: UIViewController {
         }
     }
 
+    /// Refreshes the open chapter against upstream (`refresh=1`) to pick up newly published chapters (#1319).
+    func checkForNewChapters(advanceToNext: Bool, turn: PageTurn? = nil, stopTTS: Bool = true) {
+        guard let repository = store.coreRepository, !isCheckingUpdates, !isChapterLoading else { return }
+        let expectedToken = loadToken
+        let currentItemId = chapterData.itemId
+        let bookId = chapterData.bookId.isEmpty ? book.id : chapterData.bookId
+        let mode = book.source
+        isCheckingUpdates = true
+        syncCheckUpdatesButton()
+        updateCheckTask?.cancel()
+        updateCheckTask = Task { [weak self] in
+            do {
+                let fresh = try await repository.chapter(mode: mode, bookId: bookId, itemId: currentItemId, refresh: true)
+                guard !Task.isCancelled, let self,
+                      self.loadToken == expectedToken,
+                      self.chapterData.itemId == currentItemId else { return }
+                self.isCheckingUpdates = false
+                if !fresh.nextItemId.isEmpty {
+                    self.chapterData = fresh
+                    self.currentChapterIndex = fresh.chapterIndex
+                    self.refreshTOCInBackground()
+                    if advanceToNext {
+                        if stopTTS && self.isTTSActive {
+                            self.setTTSActive(false)
+                        } else if !stopTTS && self.isTTSActive {
+                            self.continueTTSAfterLoad = true
+                            self.syncTTSUI()
+                        }
+                        ToastPresenter.show("发现新章节，正在加载下一章", in: self)
+                        self.loadChapter(itemId: fresh.nextItemId, landing: .first, turn: turn)
+                    } else {
+                        self.renderChapter(at: .character(self.pages.map { $0.characterRange(of: self.pageIndex).location } ?? 0))
+                        ToastPresenter.show("发现新章节，共 \(fresh.totalChapters) 章", in: self)
+                    }
+                } else {
+                    if fresh.bookStatus != self.chapterData.bookStatus || fresh.totalChapters != self.chapterData.totalChapters {
+                        self.chapterData = fresh
+                        self.renderChapter(at: .character(self.pages.map { $0.characterRange(of: self.pageIndex).location } ?? 0))
+                    } else {
+                        self.syncCheckUpdatesButton()
+                    }
+                    if !stopTTS && self.isTTSActive {
+                        self.setTTSActive(false)
+                    }
+                    ToastPresenter.show(Self.endOfBookToast(bookStatus: fresh.bookStatus), in: self)
+                }
+            } catch {
+                guard !Task.isCancelled, let self, self.loadToken == expectedToken else { return }
+                self.isCheckingUpdates = false
+                self.syncCheckUpdatesButton()
+                if !stopTTS && self.isTTSActive {
+                    self.setTTSActive(false)
+                }
+                ToastPresenter.show("检查新章节失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
+    }
+
+    private func refreshTOCInBackground() {
+        guard let repository = store.coreRepository else { return }
+        let book = book
+        tocLoadTask?.cancel()
+        tocLoadTask = Task { [weak self] in
+            guard let detail = try? await repository.detail(for: book, refresh: true),
+                  !Task.isCancelled,
+                  let self else { return }
+            let episodes = detail.routes.first?.episodes ?? []
+            if !episodes.isEmpty {
+                self.toc = episodes
+            }
+        }
+    }
+
+    /// Re-fetches the book catalog with `refresh=1`, updates `toc` and the current chapter's
+    /// `nextItemId`/`totalChapters`/`bookStatus`, and returns the delta for the TOC sheet (#1319).
+    func refreshTOC() async throws -> TOCRefreshResult {
+        guard let repository = store.coreRepository else {
+            return TOCRefreshResult(titles: chapterTitles, currentIndex: currentChapterIndex, addedCount: 0)
+        }
+        let previousCount = toc.isEmpty ? chapterData.totalChapters : toc.count
+        let detail = try await repository.detail(for: book, refresh: true)
+        let episodes = detail.routes.first?.episodes ?? []
+        if !episodes.isEmpty {
+            toc = episodes
+            syncCurrentChapterFromDetail(detail)
+            if !isChapterLoading {
+                let anchor = pages.map { $0.characterRange(of: pageIndex).location } ?? 0
+                renderChapter(at: .character(anchor))
+            }
+        }
+        let added = max(0, episodes.count - previousCount)
+        return TOCRefreshResult(titles: chapterTitles, currentIndex: currentChapterIndex, addedCount: added)
+    }
+
+    private func syncCurrentChapterFromDetail(_ detail: MediaDetailData) {
+        let episodes = detail.routes.first?.episodes ?? []
+        guard !episodes.isEmpty else { return }
+        let idx: Int
+        if !chapterData.itemId.isEmpty, let found = episodes.firstIndex(where: { $0.id == chapterData.itemId }) {
+            idx = found
+        } else if episodes.indices.contains(currentChapterIndex) {
+            idx = currentChapterIndex
+        } else {
+            return
+        }
+        let prevId = idx > 0 ? episodes[idx - 1].id : ""
+        let nextId = idx + 1 < episodes.count ? episodes[idx + 1].id : ""
+        let status: String
+        if detail.tags.contains("已完结") {
+            status = "已完结"
+        } else if detail.tags.contains("连载中") {
+            status = "连载中"
+        } else {
+            status = chapterData.bookStatus
+        }
+        chapterData = ReadChapterData(
+            bookId: chapterData.bookId,
+            bookTitle: chapterData.bookTitle,
+            author: chapterData.author,
+            chapterIndex: idx,
+            totalChapters: episodes.count,
+            title: chapterData.title,
+            wordCount: chapterData.wordCount,
+            paragraphs: chapterData.paragraphs,
+            tocTitles: episodes.map(\.title),
+            itemId: chapterData.itemId.isEmpty ? episodes[idx].id : chapterData.itemId,
+            prevItemId: prevId,
+            nextItemId: nextId,
+            resumeParagraph: chapterData.resumeParagraph,
+            locked: chapterData.locked,
+            notice: chapterData.notice,
+            images: chapterData.images,
+            bookStatus: status
+        )
+        currentChapterIndex = idx
+    }
+
     private func finishLoading() {
         isChapterLoading = false
         loadingSpinner.stopAnimating()
+        syncCheckUpdatesButton()
     }
 
     /// The paragraph the page on screen starts in.
@@ -935,8 +1178,12 @@ final class NovelReaderViewController: UIViewController {
         spokenParagraph = nil
         renderParagraphHighlight()
         guard hasNextChapter else {
+            if canCheckForNewChapters {
+                checkForNewChapters(advanceToNext: true, stopTTS: false)
+                return
+            }
             setTTSActive(false)
-            ToastPresenter.show("已读完最新章节", in: self)
+            ToastPresenter.show(Self.endOfBookToast(bookStatus: chapterData.bookStatus), in: self)
             return
         }
         let turn = PageTurn(forward: true, vertical: false)
@@ -1036,6 +1283,7 @@ final class NovelReaderViewController: UIViewController {
         }
         topHUD.isUserInteractionEnabled = visible
         bottomPanel.isUserInteractionEnabled = visible
+        syncCheckUpdatesButton()
         syncAutoTurnTimer()
     }
 
@@ -1091,7 +1339,8 @@ final class NovelReaderViewController: UIViewController {
             store.settings.readerAutoScrollWPM = 0
             refreshControlStates()
             syncIdleTimer()
-            ToastPresenter.show("已读到最新章节，自动翻页已关闭", in: self)
+            let suffix = chapterData.bookStatus == "已完结" ? "全书完，自动翻页已关闭" : "已读到最新章节，自动翻页已关闭"
+            ToastPresenter.show(suffix, in: self)
         }
     }
 
@@ -1145,6 +1394,7 @@ final class NovelReaderViewController: UIViewController {
         panPeekView = nil
         panDirection = 0
         panPeekIsCrossChapter = false
+        panPeekIsUpdateCheck = false
     }
 
     private func makeChapterEdgePreview(text: String) -> UIView {
@@ -1188,6 +1438,7 @@ final class NovelReaderViewController: UIViewController {
                 clearPageShadow(current)
                 panDirection = desiredDir
                 panPeekIsCrossChapter = false
+                panPeekIsUpdateCheck = false
 
                 if desiredDir == 1 {
                     if pageIndex + 1 < pages.count {
@@ -1203,6 +1454,11 @@ final class NovelReaderViewController: UIViewController {
                         pageHost.insertSubview(preview, belowSubview: current)
                         panPeekView = preview
                         panPeekIsCrossChapter = true
+                    } else if canCheckForNewChapters {
+                        let preview = makeChapterEdgePreview(text: "松开检查新章节")
+                        pageHost.insertSubview(preview, belowSubview: current)
+                        panPeekView = preview
+                        panPeekIsUpdateCheck = true
                     }
                 } else {
                     if pageIndex > 0 {
@@ -1259,6 +1515,7 @@ final class NovelReaderViewController: UIViewController {
             let dir = panDirection
             let peek = panPeekView
             let isCrossChapter = panPeekIsCrossChapter
+            let isUpdateCheck = panPeekIsUpdateCheck
 
             let commitForward = isValidEnd && dir == 1 && peek != nil && (-tx > width * 0.25 || vx < -350)
             let commitBackward = isValidEnd && dir == -1 && peek != nil && (tx > width * 0.25 || vx > 350)
@@ -1266,8 +1523,26 @@ final class NovelReaderViewController: UIViewController {
             panPeekView = nil
             panDirection = 0
             panPeekIsCrossChapter = false
+            panPeekIsUpdateCheck = false
 
-            if commitForward || commitBackward {
+            if commitForward && isUpdateCheck {
+                UIView.animate(
+                    withDuration: 0.24,
+                    delay: 0,
+                    usingSpringWithDamping: 0.88,
+                    initialSpringVelocity: 0.4,
+                    options: [.curveEaseOut, .allowUserInteraction]
+                ) {
+                    current.transform = .identity
+                    peek?.transform = .identity
+                } completion: { [weak self] _ in
+                    guard let self else { return }
+                    self.clearPageShadow(current)
+                    self.clearPageShadow(peek)
+                    peek?.removeFromSuperview()
+                    self.checkForNewChapters(advanceToNext: true, turn: PageTurn(forward: true, vertical: false))
+                }
+            } else if commitForward || commitBackward {
                 if isCrossChapter {
                     UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
                         if commitForward {
@@ -1308,6 +1583,7 @@ final class NovelReaderViewController: UIViewController {
                         self.pageView = incoming
                         self.pageIndex = min(max(0, targetIndex), pages.count - 1)
                         self.updateFooterProgressLabel(pagesCount: pages.count)
+                        self.syncCheckUpdatesButton()
                         self.saveProgress()
                         self.syncAutoTurnTimer()
                     }
@@ -1336,7 +1612,7 @@ final class NovelReaderViewController: UIViewController {
                 }
                 if isValidEnd && peek == nil {
                     if dir == 1 && -tx > width * 0.18 {
-                        ToastPresenter.show("已是最新章节", in: self)
+                        ToastPresenter.show(Self.endOfBookToast(bookStatus: chapterData.bookStatus), in: self)
                     } else if dir == -1 && tx > width * 0.18 {
                         ToastPresenter.show("已是第一页", in: self)
                     }
@@ -1509,12 +1785,18 @@ final class NovelReaderViewController: UIViewController {
         transitionToChapter(currentChapterIndex - 1, turn: PageTurn(forward: false, vertical: false))
     }
 
+    @objc private func didTapCheckUpdates() {
+        checkForNewChapters(advanceToNext: true, turn: PageTurn(forward: true, vertical: false))
+    }
+
     @objc private func didTapNextChapter() {
-        guard hasNextChapter else {
-            ToastPresenter.show("已是最新章节", in: self)
-            return
+        if hasNextChapter {
+            transitionToChapter(currentChapterIndex + 1, turn: PageTurn(forward: true, vertical: false))
+        } else if canCheckForNewChapters {
+            checkForNewChapters(advanceToNext: true, turn: PageTurn(forward: true, vertical: false))
+        } else {
+            ToastPresenter.show(Self.endOfBookToast(bookStatus: chapterData.bookStatus), in: self)
         }
-        transitionToChapter(currentChapterIndex + 1, turn: PageTurn(forward: true, vertical: false))
     }
 
     @objc private func chapterSliderChanged() {
@@ -1550,12 +1832,19 @@ final class NovelReaderViewController: UIViewController {
     }
 
     @objc private func didTapTOC() {
+        let onRefresh: (() async throws -> TOCRefreshResult)? = usesCore ? { [weak self] in
+            guard let self else {
+                return TOCRefreshResult(titles: [], currentIndex: 0, addedCount: 0)
+            }
+            return try await self.refreshTOC()
+        } : nil
         let tocVC = ReaderTOCViewController(
             bookTitle: book.title,
             titles: chapterTitles,
             currentIndex: currentChapterIndex,
             paperTheme: paperTheme,
-            accent: accentColor
+            accent: accentColor,
+            onRefresh: onRefresh
         ) { [weak self] selectedIdx in
             self?.transitionToChapter(selectedIdx)
             self?.setHUDVisible(false, animated: true)
@@ -1619,16 +1908,25 @@ extension NovelReaderViewController: UIGestureRecognizerDelegate {
 
 // MARK: - Internal TOC Sheet
 
+struct TOCRefreshResult: Equatable, Sendable {
+    let titles: [String]
+    let currentIndex: Int
+    let addedCount: Int
+}
+
 @MainActor
 private final class ReaderTOCViewController: UITableViewController {
     private let bookTitle: String
-    private let titles: [String]
-    private let currentIndex: Int
+    private var titles: [String]
+    private var currentIndex: Int
     private let paperTheme: ReaderPaperTheme
     private let accent: UIColor
+    private let onRefresh: (() async throws -> TOCRefreshResult)?
     private let onSelect: (Int) -> Void
 
     private var reversedOrder: Bool = false
+    private var isRefreshing: Bool = false
+    private var refreshBarButton: UIBarButtonItem?
 
     init(
         bookTitle: String,
@@ -1636,6 +1934,7 @@ private final class ReaderTOCViewController: UITableViewController {
         currentIndex: Int,
         paperTheme: ReaderPaperTheme,
         accent: UIColor,
+        onRefresh: (() async throws -> TOCRefreshResult)? = nil,
         onSelect: @escaping (Int) -> Void
     ) {
         self.bookTitle = bookTitle
@@ -1643,6 +1942,7 @@ private final class ReaderTOCViewController: UITableViewController {
         self.currentIndex = currentIndex
         self.paperTheme = paperTheme
         self.accent = accent
+        self.onRefresh = onRefresh
         self.onSelect = onSelect
         super.init(style: .plain)
     }
@@ -1662,6 +1962,24 @@ private final class ReaderTOCViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "toc")
 
         navigationItem.title = "目录 · \(bookTitle)"
+        if onRefresh != nil {
+            let refreshItem = UIBarButtonItem(
+                title: "刷新目录",
+                style: .plain,
+                target: self,
+                action: #selector(didTapRefresh)
+            )
+            refreshItem.tintColor = accent
+            refreshItem.accessibilityLabel = "刷新目录"
+            navigationItem.leftBarButtonItem = refreshItem
+            refreshBarButton = refreshItem
+
+            let control = UIRefreshControl()
+            control.tintColor = accent
+            control.addTarget(self, action: #selector(didTapRefresh), for: .valueChanged)
+            tableView.refreshControl = control
+        }
+
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             title: "倒序",
             style: .plain,
@@ -1676,6 +1994,8 @@ private final class ReaderTOCViewController: UITableViewController {
         let row = reversedOrder ? (titles.count - 1 - currentIndex) : currentIndex
         if row >= 0 && row < titles.count {
             tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
+        } else if titles.isEmpty, onRefresh != nil {
+            didTapRefresh()
         }
     }
 
@@ -1715,6 +2035,32 @@ private final class ReaderTOCViewController: UITableViewController {
         reversedOrder.toggle()
         navigationItem.rightBarButtonItem?.title = reversedOrder ? "正序" : "倒序"
         tableView.reloadData()
+    }
+
+    @objc private func didTapRefresh() {
+        guard let onRefresh, !isRefreshing else {
+            tableView.refreshControl?.endRefreshing()
+            return
+        }
+        isRefreshing = true
+        refreshBarButton?.title = "刷新中…"
+        refreshBarButton?.isEnabled = false
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await onRefresh()
+                self.titles = result.titles
+                self.currentIndex = result.currentIndex
+                self.tableView.reloadData()
+                ToastPresenter.show(NovelReaderViewController.tocRefreshToast(addedCount: result.addedCount), in: self)
+            } catch {
+                ToastPresenter.show("刷新目录失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+            self.isRefreshing = false
+            self.refreshBarButton?.title = "刷新目录"
+            self.refreshBarButton?.isEnabled = true
+            self.tableView.refreshControl?.endRefreshing()
+        }
     }
 }
 

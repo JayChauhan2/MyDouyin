@@ -314,4 +314,56 @@ class RemoteMachineTest {
         assertEquals(RemoteState.DetailSheet, d.state)
         assertEquals(listOf(Effect.CloseReader), d.effects)
     }
+
+    @Test
+    fun longPlayerUpDownRespectsConfigurableBehaviorWithoutAffectingLiveOrShortFeed() {
+        // Default mode preserves Up/Down stepping episodes.
+        val defaultPlayer = RemoteState.LongPlayer(live = false, returnTo = RemoteState.DetailSheet)
+        val defaultDown = RemoteMachine.onKey(defaultPlayer, KeyInput(DOWN), TvUpDownKeyBehavior.SWITCH_EPISODE)
+        assertEquals(LongPhase.Playing, (defaultDown.state as RemoteState.LongPlayer).phase)
+        assertEquals(listOf(Effect.VideoStep(+1)), defaultDown.effects)
+        val defaultUp = RemoteMachine.onKey(defaultPlayer, KeyInput(UP), TvUpDownKeyBehavior.SWITCH_EPISODE)
+        assertEquals(listOf(Effect.VideoStep(-1)), defaultUp.effects)
+
+        // Toggle-control-bar mode opens BottomDrawer on Up/Down instead of switching episodes.
+        val openOnDown = RemoteMachine.onKey(defaultPlayer, KeyInput(DOWN), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(LongPhase.BottomDrawer, (openOnDown.state as RemoteState.LongPlayer).phase)
+        assertTrue(openOnDown.effects.isEmpty())
+        assertTrue(openOnDown.consumed)
+
+        val openOnUp = RemoteMachine.onKey(defaultPlayer, KeyInput(UP), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(LongPhase.BottomDrawer, (openOnUp.state as RemoteState.LongPlayer).phase)
+        assertTrue(openOnUp.effects.isEmpty())
+
+        // Auto-repeat while holding Down does not step episodes.
+        val repeatDown = RemoteMachine.onKey(defaultPlayer, KeyInput(DOWN, repeat = 1), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(LongPhase.Playing, (repeatDown.state as RemoteState.LongPlayer).phase)
+        assertTrue(repeatDown.effects.isEmpty())
+
+        // Inside BottomDrawer, Up/Down passes to Compose focus navigation; hitting vertical edge closes it.
+        val drawerState = openOnDown.state
+        val inDrawerDown = RemoteMachine.onKey(drawerState, KeyInput(DOWN), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertFalse(inDrawerDown.consumed)
+        assertEquals(LongPhase.BottomDrawer, (inDrawerDown.state as RemoteState.LongPlayer).phase)
+        val edgeClosed = RemoteMachine.onIntent(drawerState, UiIntent.BottomDrawerEdge)
+        assertEquals(LongPhase.Playing, (edgeClosed.state as RemoteState.LongPlayer).phase)
+
+        // Dedicated media/channel keys still switch episodes even in toggle-control-bar mode.
+        val nextKey = RemoteMachine.onKey(defaultPlayer, KeyInput(RemoteKey.NEXT), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(listOf(Effect.VideoStep(+1)), nextKey.effects)
+        val prevKey = RemoteMachine.onKey(defaultPlayer, KeyInput(RemoteKey.PREVIOUS), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(listOf(Effect.VideoStep(-1)), prevKey.effects)
+
+        // Live TV still changes channels on Up/Down.
+        val livePlayer = RemoteState.LongPlayer(live = true, returnTo = RemoteState.BrowseContent)
+        val liveDown = RemoteMachine.onKey(livePlayer, KeyInput(DOWN), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(LongPhase.Playing, (liveDown.state as RemoteState.LongPlayer).phase)
+        assertEquals(listOf(Effect.ChannelStep(+1)), liveDown.effects)
+
+        // Short-video vertical feed still steps items on Up/Down.
+        val shortFeed = RemoteState.ShortFeed(RemoteState.BrowseContent)
+        val shortDown = RemoteMachine.onKey(shortFeed, KeyInput(DOWN), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
+        assertEquals(ShortPhase.FEED_PLAYING, (shortDown.state as RemoteState.ShortFeed).phase)
+        assertEquals(listOf(Effect.FeedStep(+1)), shortDown.effects)
+    }
 }

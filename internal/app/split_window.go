@@ -92,7 +92,7 @@ func (a *app) ensureSplitWindow() {
 	if sideMode == modeNone {
 		sideMode = a.mode
 	}
-	p := a.paletteFor(a.orbitIsDark(), sideMode)
+	p := a.paletteFor(a.isDarkFor(sideMode), sideMode)
 	a.split.winBg = p.bgHex
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:           tl(a.splitWindowTitle()),
@@ -355,7 +355,7 @@ func (a *app) splitWindowView(c *ui.Context) {
 	if sideMode == modeNone {
 		sideMode = a.mode
 	}
-	pal = a.paletteFor(a.orbitIsDark(), sideMode)
+	pal = a.paletteFor(a.isDarkFor(sideMode), sideMode)
 	t := onOff(pal.dark, baseDark, baseLight)
 	t.Background, t.Text, t.TextMuted = ui.Color{}, pal.text, pal.muted
 	t.Accent, t.AccentText = pal.accent, white

@@ -1,6 +1,6 @@
 {
   "id": "xhs",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "name": "MyXHS",
   "label": "小红书",
   "aliases": [
@@ -28,6 +28,17 @@
       "*.xhscdn.net"
     ],
     "imageReferer": "https://www.xiaohongshu.com/"
+  },
+  "auth": {
+    "loginUrl": "https://www.xiaohongshu.com/login",
+    "clearCookies": [
+      "web_session",
+      "web_session_sec",
+      "id_token",
+      "customer-sso-sid",
+      "access-token-creator.xiaohongshu.com",
+      "galaxy_creator_session_id"
+    ]
   },
   "capabilities": [
     "home",

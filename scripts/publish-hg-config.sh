@@ -2,9 +2,7 @@
 set -euo pipefail
 
 repo=${MYDOUYIN_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
-bucket=${R2_BUCKET:-almago-releases}
-prefix=${R2_PREFIX:-mydouyin}
-public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
+public_url=${R2_PUBLIC_URL:-https://mydouyin.pages.dev/mydouyin}
 key_file=${MYGO_UPDATER_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/MyDouyin/mygo-update.key}
 
 use_default=0
@@ -19,15 +17,14 @@ usage() {
 Usage: scripts/publish-hg-config.sh [options] (--default | <config.json>)
 
 Signs a Hongguo PlaybackConfig JSON with the MyDouyin Ed25519 updater key,
-verifies it locally against the embedded public key, uploads it to Cloudflare
-R2 (almago-releases/mydouyin/hg-playback.json), and immediately verifies the
-live R2 object.
+verifies it locally against the embedded public key, writes it to
+docs/mydouyin/hg-playback.json, deploys the site, and verifies the live file.
 
 Options:
   --default      Sign and publish the built-in hg.DefaultPlaybackConfig()
   --key <path>   Override Ed25519 private key file (default: MYGO_UPDATER_PRIVATE_KEY
                  env or $MYGO_UPDATER_KEY_FILE)
-  --dry-run      Sign & verify locally and print planned wrangler upload without mutating R2
+  --dry-run      Sign & verify locally and print the target without changing docs/ or the site
   -h, --help     Show this help
 EOF
 }
@@ -83,26 +80,20 @@ fi
 
 (cd "$repo" && go run ./cmd/hgdiag --sign-config "$input_json" ${key_args[@]+"${key_args[@]}"} --out "$signed_json")
 
-target="${bucket}/${prefix}/hg-playback.json"
+target="$repo/docs/mydouyin/hg-playback.json"
 live_url="${public_url%/}/hg-playback.json"
 
 if [[ $dry_run -eq 1 ]]; then
   printf '[dry-run] signed and locally verified %s (%d bytes)\n' "$signed_json" "$(wc -c < "$signed_json" | tr -d ' ')"
-  printf '[dry-run] wrangler r2 object put %q --remote --file %q --cache-control no-cache --content-type %q\n' \
-    "$target" "$signed_json" "application/json; charset=utf-8"
+  printf '[dry-run] would write %s and deploy the site\n' "$target"
   printf '[dry-run] live verify URL: %s\n' "$live_url"
   exit 0
 fi
 
-command -v wrangler >/dev/null 2>&1 || die "wrangler not found (install via brew install cloudflare-wrangler)"
+mkdir -p "$(dirname "$target")"
+cp "$signed_json" "$target"
+"$repo/scripts/publish-site.sh"
 
-printf 'R2 uploading hg-playback.json -> %s\n' "$target"
-wrangler r2 object put "$target" \
-  --remote \
-  --file "$signed_json" \
-  --cache-control no-cache \
-  --content-type "application/json; charset=utf-8" >/dev/null
-
-printf 'Verifying live R2 config: %s\n' "$live_url"
+printf 'Verifying live config: %s\n' "$live_url"
 (cd "$repo" && go run ./cmd/hgdiag --verify-r2 --config-url "$live_url")
-printf 'Done publishing %s\n' "$live_url"
+printf 'Done publishing %s (commit %s)\n' "$live_url" "docs/mydouyin/hg-playback.json"

@@ -115,6 +115,8 @@ type DetailQuery struct {
 	// EpisodesOnly is a player's ask: the episodes and where to resume,
 	// without what only a detail page shows. A mode may answer in full.
 	EpisodesOnly bool
+	// Refresh bypasses cached detail/catalog snapshots to check upstream for updates.
+	Refresh bool
 }
 
 // authorHero is the creator heading an author:<id> feed, in every mode but

@@ -185,15 +185,20 @@ func buildAppDirectory(bookID string, raw *appDirectoryRaw, fetchedAt time.Time)
 	if len(chapters) == 0 {
 		return nil
 	}
+	creationStatus := ""
+	if raw.BookInfo != nil {
+		creationStatus = strings.TrimSpace(raw.BookInfo.CreationStatus.String())
+	}
 	return &Directory{
-		BookID:      bookID,
-		SourceID:    BuiltinSourceID,
-		AllItemIDs:  allIDs,
-		VolumeNames: volumeNames,
-		Volumes:     volumes,
-		Chapters:    chapters,
-		FetchedAt:   fetchedAt,
-		SourceName:  SourceApp,
+		BookID:         bookID,
+		SourceID:       BuiltinSourceID,
+		CreationStatus: creationStatus,
+		AllItemIDs:     allIDs,
+		VolumeNames:    volumeNames,
+		Volumes:        volumes,
+		Chapters:       chapters,
+		FetchedAt:      fetchedAt,
+		SourceName:     SourceApp,
 	}
 }
 

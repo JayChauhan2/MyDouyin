@@ -12,7 +12,7 @@
   ],
   "updates": {
     "publicKey": "B7L0fiMl3NgA3GUVbRP8BQpLcQ2dQRgQYgwPjEd2164=",
-    "url": "https://dl.imclawd.tech/mydouyin",
+    "url": "https://mydouyin.pages.dev/mydouyin",
     "s3": {
       "bucket": "almago-releases",
       "prefix": "mydouyin",

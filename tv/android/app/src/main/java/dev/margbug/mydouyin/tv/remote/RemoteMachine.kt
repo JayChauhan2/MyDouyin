@@ -73,6 +73,8 @@ sealed interface UiIntent {
     data object PickedFromList : UiIntent
     /** ← in the short feed's side drawer found nothing left of the focus to move to. */
     data object LeftDrawerEdge : UiIntent
+    /** ↑/↓ in the long player's bottom drawer hit the top/bottom edge in toggle-control-bar mode (#1316). */
+    data object BottomDrawerEdge : UiIntent
     /** The vertical feed's 「画质 · 倍速」 button. */
     data object OpenPlaybackOptions : UiIntent
     data class OpenModal(val kind: ModalKind) : UiIntent
@@ -114,7 +116,11 @@ object RemoteMachine {
     const val SEEK_STEP_SEC = 10
     const val SKIP_STEP_SEC = 30
 
-    fun onKey(state: RemoteState, input: KeyInput): Transition = when (state) {
+    fun onKey(
+        state: RemoteState,
+        input: KeyInput,
+        tvUpDownKeyBehavior: TvUpDownKeyBehavior = TvUpDownKeyBehavior.SWITCH_EPISODE,
+    ): Transition = when (state) {
         is RemoteState.Browse -> browse(state, input)
         is RemoteState.ModePicker -> onDown(state, input) {
             when (it) {
@@ -143,7 +149,7 @@ object RemoteMachine {
                 else -> pass(state)
             }
         }
-        is RemoteState.LongPlayer -> longPlayer(state, input)
+        is RemoteState.LongPlayer -> longPlayer(state, input, tvUpDownKeyBehavior)
         is RemoteState.ShortFeed -> shortFeed(state, input)
         is RemoteState.Reader -> reader(state, input)
     }
@@ -174,6 +180,8 @@ object RemoteMachine {
         }
         UiIntent.LeftDrawerEdge ->
             if (state is RemoteState.ShortFeed && state.phase == ShortPhase.SIDE_DRAWER) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else Transition(state)
+        UiIntent.BottomDrawerEdge ->
+            if (state is RemoteState.LongPlayer && state.phase == LongPhase.BottomDrawer) Transition(state.copy(phase = LongPhase.Playing)) else Transition(state)
         UiIntent.OpenPlaybackOptions ->
             (state as? RemoteState.ShortFeed)?.let { Transition(it.copy(phase = ShortPhase.OPTIONS)) } ?: Transition(state)
         is UiIntent.OpenModal -> Transition(RemoteState.Modal(intent.kind, state))
@@ -260,7 +268,11 @@ object RemoteMachine {
         }
     }
 
-    private fun longPlayer(state: RemoteState.LongPlayer, input: KeyInput): Transition {
+    private fun longPlayer(
+        state: RemoteState.LongPlayer,
+        input: KeyInput,
+        tvUpDownKeyBehavior: TvUpDownKeyBehavior,
+    ): Transition {
         val key = input.key
         // A tap of OK pauses, or on live opens the channel list; held, it opens the playback settings,
         // which live reached by ↓ before ↑↓ changed channels (#352).
@@ -282,8 +294,12 @@ object RemoteMachine {
                     RemoteKey.LEFT, RemoteKey.RIGHT ->
                         if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
                         else Transition(state.copy(phase = LongPhase.SeekPreview(direction(key) * SEEK_STEP_SEC, key), pendingOk = false))
-                    RemoteKey.UP, RemoteKey.DOWN ->
-                        Transition(state, if (input.repeat == 0) listOf(step(state.live, if (key == RemoteKey.UP) -1 else 1)) else emptyList())
+                    RemoteKey.UP, RemoteKey.DOWN -> when {
+                        input.repeat != 0 -> Transition(state)
+                        !state.live && tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR ->
+                            Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
+                        else -> Transition(state, listOf(step(state.live, if (key == RemoteKey.UP) -1 else 1)))
+                    }
                     RemoteKey.MENU -> Transition(state.copy(phase = LongPhase.BottomDrawer, pendingOk = false))
                     RemoteKey.OK -> Transition(state) // handled above
                     RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))

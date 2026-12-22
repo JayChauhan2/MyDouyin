@@ -2,6 +2,7 @@ package releasecheck
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,45 +43,101 @@ func TestMirrorCacheAndRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		original := http.DefaultTransport
 		defer func() { http.DefaultTransport = original }()
+		offline := false
 		calls := 0
 		http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			if r.Header.Get("Cache-Control") != "no-cache" {
 				t.Error("missing cache bypass")
 			}
-			switch r.URL.String() {
-			case "https://dl.imclawd.tech/mydouyin/companion-latest.json":
-				return response(404, ""), nil
-			case "https://github.com/margbug01/MyDouyin/releases/latest/download/companion-latest.json":
-				if calls == 2 {
-					return response(200, `{"version":"1.2.3","packages":{}}`), nil
-				}
+			if offline {
 				<-r.Context().Done()
 				return nil, r.Context().Err()
+			}
+			switch r.URL.String() {
+			case "https://github.com/margbug01/MyDouyin/releases/latest/download/companion-latest.json":
+				return response(200, `{"version":"1.2.3","packages":{}}`), nil
 			default:
 				t.Fatalf("unexpected URL %s", r.URL)
 				return nil, nil
 			}
 		})
 		h := New("1.0.0", "companion-latest.json")
-		check := func(path, latest string, want int) {
+		check := func(path, latest string, wantMinCalls int) int {
 			t.Helper()
+			before := calls
 			w := httptest.NewRecorder()
 			h(w, httptest.NewRequest("GET", path, nil))
 			var got result
-			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || calls != want || got.Current != "1.0.0" || got.Latest != latest || got.Newer != (latest != "") {
-				t.Fatalf("%s: calls=%d, body=%s", path, calls, w.Body)
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Current != "1.0.0" || got.Latest != latest || got.Newer != (latest != "") {
+				t.Fatalf("%s: body=%s err=%v", path, w.Body, err)
 			}
+			delta := calls - before
+			if delta < wantMinCalls {
+				t.Fatalf("%s: made %d calls, want at least %d", path, delta, wantMinCalls)
+			}
+			return delta
 		}
-		check("/", "1.2.3", 2)
-		check("/", "1.2.3", 2)
+		if d := check("/", "1.2.3", 1); d != 1 {
+			t.Fatalf("initial check made %d calls, want 1 (github 200)", d)
+		}
+		if d := check("/", "1.2.3", 0); d != 0 {
+			t.Fatalf("cached check made %d calls, want 0", d)
+		}
+
+		// All mirrors stall offline: must finish within checkTimeout and cache empty result.
+		offline = true
 		start := time.Now()
-		check("/?force=1", "", 4)
-		if time.Since(start) > 5*time.Second {
-			t.Fatal("offline check exceeded deadline")
+		check("/?force=1", "", 1)
+		if time.Since(start) > checkTimeout+time.Second {
+			t.Fatalf("offline check took %v, exceeded deadline %v", time.Since(start), checkTimeout)
 		}
-		check("/", "", 4)
+		if d := check("/", "", 0); d != 0 {
+			t.Fatalf("cached offline check made %d calls, want 0", d)
+		}
 		time.Sleep(16 * time.Minute)
-		check("/", "", 6)
+		check("/", "", 1)
+	})
+}
+
+func TestReleaseCheckFallsBackToChinaGitHubMirror(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		original := http.DefaultTransport
+		defer func() { http.DefaultTransport = original }()
+		var hosts []string
+		http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
+			hosts = append(hosts, r.URL.Host)
+			if r.Header.Get("Cache-Control") != "no-cache" {
+				t.Errorf("%s missing Cache-Control: no-cache", r.URL)
+			}
+			switch r.URL.Host {
+			case "github.com":
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			case "gh-proxy.org":
+				return response(200, `{"version":"1.3.0","notes":"镜像可用"}`), nil
+			default:
+				return nil, errors.New("unexpected host " + r.URL.Host)
+			}
+		})
+
+		h := New("1.0.0", "companion-latest.json")
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest("GET", "/", nil))
+		var got result
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if !got.Newer || got.Latest != "1.3.0" || got.Notes != "镜像可用" {
+			t.Fatalf("got = %+v, want latest 1.3.0", got)
+		}
+
+		// Forced refresh reuses sticky gh-proxy.org directly without re-stalling on primary/github.
+		hosts = nil
+		w2 := httptest.NewRecorder()
+		h(w2, httptest.NewRequest("GET", "/?force=1", nil))
+		if len(hosts) != 1 || hosts[0] != "gh-proxy.org" {
+			t.Fatalf("forced refresh hosts = %v, want [gh-proxy.org]", hosts)
+		}
 	})
 }

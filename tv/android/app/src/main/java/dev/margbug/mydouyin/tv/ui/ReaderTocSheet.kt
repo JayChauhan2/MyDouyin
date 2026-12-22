@@ -227,7 +227,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ReaderTocReadyContent
         }
     }
 
-    // Top controls: Locate current chapter + Ascending/Descending toggle.
+    // Top controls: Locate current chapter + Refresh + Ascending/Descending toggle.
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -241,6 +241,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.ReaderTocReadyContent
                 scope.launch { scrollToCurrentChapter() }
             },
             modifier = if (isTv) Modifier.focusRequester(fallbackFocus) else Modifier,
+        )
+        PillButton(
+            text = "刷新",
+            onClick = { vm.reloadReaderToc() },
         )
         PillButton(
             text = if (toc.reversed) "倒序" else "正序",

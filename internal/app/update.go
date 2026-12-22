@@ -118,7 +118,7 @@ func (a *app) checkUpdate(manual bool) {
 			switch {
 			case err != nil:
 				if manual {
-					u.checkErr = "检查失败：" + err.Error()
+					u.checkErr = "检查失败：" + netproxy.FormatReleaseError(err)
 				}
 			case r == nil:
 				u.checkedAt = time.Now()
@@ -189,7 +189,7 @@ func (a *app) downloadUpdate(silent bool) {
 			if err != nil {
 				a.post(func() {
 					u.busy = false
-					u.err = "更新没装上：" + err.Error()
+					u.err = "更新没装上：" + netproxy.FormatReleaseError(err)
 				})
 				return
 			}
@@ -227,7 +227,7 @@ func (a *app) downloadUpdate(silent bool) {
 		a.post(func() {
 			u.busy = false
 			if err != nil {
-				u.err = "更新没装上：" + err.Error()
+				u.err = "更新没装上：" + netproxy.FormatReleaseError(err)
 				return
 			}
 			u.found = r

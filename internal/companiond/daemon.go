@@ -547,17 +547,27 @@ func (s *Server) exportCompanionFiles(_ context.Context, parts []string) (compan
 		for _, rel := range exportFilesByPart[part] {
 			addRelFile(part, rel)
 		}
-		if s.plugins == nil {
-			continue
-		}
 		switch part {
 		case companion.PartSessions:
-			for _, m := range s.plugins.Manifests() {
-				if m.HasCapability(plugin.CapCookieAuth) {
-					addRelFile(part, "Douyin/"+m.SessionFileName())
+			if s.accounts != nil {
+				for _, spec := range s.accounts.allPlatformSpecs() {
+					if spec.isPlugin {
+						addRelFile(part, spec.relSessionPath)
+					}
 				}
 			}
+			for _, id := range s.knownPluginIDs() {
+				addRelFile(part, "Douyin/"+id+"-secrets.json")
+			}
 		case companion.PartConfig:
+			for _, id := range s.knownPluginIDs() {
+				addRelFile(part, "Douyin/"+id+"-history.json")
+				addRelFile(part, "Douyin/"+id+"-origins.json")
+				addRelFile(part, "Douyin/"+id+"-kv.json")
+			}
+			if s.plugins == nil {
+				continue
+			}
 			if bundles, err := s.plugins.ExportExternal(); err == nil {
 				for _, b := range bundles {
 					id := strings.TrimSpace(b.ID)

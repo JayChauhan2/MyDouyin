@@ -86,11 +86,13 @@ internal enum class PhoneCardStyle(val phoneColumns: Int, val minTabletWidth: Dp
     LIVE_ROOM(2, 220.dp, 10.dp),
     BOOK_ROW(1, 340.dp, 10.dp),
     AUDIO_ROW(1, 340.dp, 10.dp),
+    ZHIHU_FEED(1, 560.dp, 0.dp),
 }
 
 /** The card style a mode's grid uses; a live card always shows as a live room. */
 internal fun phoneCardStyleFor(mode: Mode, hongguoList: Boolean, sample: MediaCard? = null): PhoneCardStyle = when {
     sample?.isLive == true || mode == Mode.LIVE -> PhoneCardStyle.LIVE_ROOM
+    dev.margbug.mydouyin.tv.ui.isFeedLayoutMode(mode) -> PhoneCardStyle.ZHIHU_FEED
     mode == Mode.HONGGUO -> if (hongguoList) PhoneCardStyle.HONGGUO_ROW else PhoneCardStyle.DRAMA_POSTER
     mode == Mode.RENREN || mode == Mode.TVBOX || mode == Mode.DONGPIAN -> PhoneCardStyle.DRAMA_POSTER
     mode == Mode.BILI || mode == Mode.YOUTUBE -> PhoneCardStyle.LANDSCAPE
@@ -105,6 +107,7 @@ internal fun phoneCardStyleFor(mode: Mode, hongguoList: Boolean, sample: MediaCa
 /** A horizontal rail shows tiles: row styles become posters there. */
 internal fun PhoneCardStyle.inRail(): PhoneCardStyle = when (this) {
     PhoneCardStyle.HONGGUO_ROW, PhoneCardStyle.BOOK_ROW, PhoneCardStyle.AUDIO_ROW -> PhoneCardStyle.DRAMA_POSTER
+    PhoneCardStyle.ZHIHU_FEED -> PhoneCardStyle.LANDSCAPE
     else -> this
 }
 
@@ -112,11 +115,12 @@ internal val PhoneCardStyle.railWidth: Dp
     get() = when (this) {
         PhoneCardStyle.DRAMA_POSTER, PhoneCardStyle.HONGGUO_ROW, PhoneCardStyle.BOOK_ROW, PhoneCardStyle.AUDIO_ROW -> 108.dp
         PhoneCardStyle.SHORT_VIDEO -> 132.dp
-        PhoneCardStyle.LANDSCAPE, PhoneCardStyle.LIVE_ROOM -> 196.dp
+        PhoneCardStyle.LANDSCAPE, PhoneCardStyle.LIVE_ROOM, PhoneCardStyle.ZHIHU_FEED -> 196.dp
     }
 
 internal val PhoneCardStyle.isRow: Boolean
-    get() = this == PhoneCardStyle.HONGGUO_ROW || this == PhoneCardStyle.BOOK_ROW || this == PhoneCardStyle.AUDIO_ROW
+    get() = this == PhoneCardStyle.HONGGUO_ROW || this == PhoneCardStyle.BOOK_ROW ||
+        this == PhoneCardStyle.AUDIO_ROW || this == PhoneCardStyle.ZHIHU_FEED
 
 /** Fixed phone columns below 600dp (portrait phones); wider windows fit as many as the style's minimum width allows. */
 internal fun phoneGridColumns(style: PhoneCardStyle, width: Dp): Int =
@@ -204,6 +208,13 @@ internal fun PhoneEditorialCard(
                 modifier = modifier.then(clicks),
             )
         }
+        PhoneCardStyle.ZHIHU_FEED -> ZhihuFeedCard(
+            vm = vm,
+            card = card,
+            modifier = modifier,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
     }
 }
 
@@ -219,8 +230,9 @@ internal fun LazyListScope.phoneCardRows(
     onLongClick: ((MediaCard) -> Unit)?,
 ) {
     val rows = items.chunked(columns.coerceAtLeast(1))
+    val horizontalPad = if (style == PhoneCardStyle.ZHIHU_FEED && columns <= 1) 0.dp else 16.dp
     itemsIndexed(rows, key = { i, row -> "$keyPrefix:$i:${row.first().source.id}:${row.first().id}" }) { _, row ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(style.gutter)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPad), horizontalArrangement = Arrangement.spacedBy(style.gutter)) {
             row.forEach { card ->
                 PhoneEditorialCard(
                     vm, style, card,

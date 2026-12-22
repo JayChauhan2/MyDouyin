@@ -21,10 +21,12 @@ type result struct {
 	Notes   string `json:"notes,omitempty"`
 }
 
+const checkTimeout = 10 * time.Second
+
 // New returns a handler with a cache scoped to one service and manifest.
 func New(current, manifest string) http.HandlerFunc {
-	client := &http.Client{Transport: netproxy.WithReleaseMirror(http.DefaultTransport), Timeout: 4 * time.Second}
-	url := "https://dl.imclawd.tech/mydouyin/" + manifest
+	client := &http.Client{Transport: netproxy.WithReleaseMirror(http.DefaultTransport), Timeout: checkTimeout}
+	url := "https://mydouyin.pages.dev/mydouyin/" + manifest
 	var mu sync.Mutex
 	var checked time.Time
 	var cached result

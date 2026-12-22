@@ -170,6 +170,13 @@ func (pl *pluginPlayer) resetTrackState() {
 	pl.embedSubAuto = false
 	pl.audioTracks = nil
 	pl.activeAudioID = ""
+	pl.previewSpec = nil
+	pl.previewFrames = nil
+	pl.previewFramesDur = 0
+	if pl.previewImg != nil {
+		pl.previewImg.clear()
+		pl.previewImg = nil
+	}
 	pl.lastProgressSentAt = time.Time{}
 }
 
@@ -314,6 +321,7 @@ func (a *app) pluginInitStreamTracks(p *pluginApp, pl *pluginPlayer, stream plug
 			a.pluginLoadSubtitleTrack(p, pl, idx)
 		}
 	}
+	a.pluginInitSeekPreview(p, pl, stream)
 	a.pluginSyncMKVTracks(p, pl)
 }
 
@@ -721,6 +729,10 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 				}
 				if len(resolvedStream.AudioTracks) > 0 {
 					pl.audioTracks = slices.Clone(resolvedStream.AudioTracks)
+				}
+				if ps := resolvedStream.EffectivePreviewSprites(); ps != nil {
+					pl.stream.PreviewSprites = ps
+					a.pluginInitSeekPreview(p, pl, pl.stream)
 				}
 			}
 			pl.activeAudioID = tr.ID

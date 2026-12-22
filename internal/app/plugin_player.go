@@ -201,6 +201,11 @@ type pluginPlayer struct {
 	audioTracks     []plugin.AudioTrack
 	activeAudioID   string
 
+	previewSpec      *plugin.PreviewSprites
+	previewFrames    *media.Frames
+	previewFramesDur time.Duration
+	previewImg       *images
+
 	lastProgressSentAt time.Time
 	stopReported       bool
 
@@ -541,6 +546,10 @@ func (pl *pluginPlayer) releasePlayer() {
 	pl.pl = players{}
 	pl.seeking = false
 	pl.knownDur = 0
+	if pl.previewImg != nil {
+		pl.previewImg.clear()
+		pl.previewImg = nil
+	}
 }
 
 func (pl *pluginPlayer) isSeeking() bool {
@@ -1128,6 +1137,7 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 	if p == nil {
 		return
 	}
+	a.pluginStopHoverPreview(p)
 	if card.ContentKind == plugin.ContentKindList {
 		a.pluginOpenListFor(p, card.Title, card.ID)
 		return
@@ -1235,6 +1245,7 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 	if p == nil {
 		return
 	}
+	a.pluginStopHoverPreview(p)
 	card.ID = strings.TrimSpace(card.ID)
 	if card.ID == "" && strings.TrimSpace(epToken) == "" {
 		return
@@ -1952,11 +1963,12 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				stream, perr := inst.ResolvePlayable(rctx, tok, pref)
 				if perr == nil {
 					resolved = plugin.LineOption{
-						ID:         line.ID,
-						ProviderID: pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
-						Label:      pluginFirstNonEmpty(stream.Label, lbl),
-						URL:        stream.StreamURL,
-						URLKind:    stream.URLKind,
+						ID:             line.ID,
+						ProviderID:     pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
+						Label:          pluginFirstNonEmpty(stream.Label, lbl),
+						URL:            stream.StreamURL,
+						URLKind:        stream.URLKind,
+						PreviewSprites: stream.EffectivePreviewSprites(),
 					}
 					newLines = stream.Lines
 					rerr = nil
@@ -2001,11 +2013,12 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				err = perr
 			} else {
 				targetLine = plugin.LineOption{
-					ID:         line.ID,
-					ProviderID: pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
-					Label:      pluginFirstNonEmpty(stream.Label, lbl),
-					URL:        stream.StreamURL,
-					URLKind:    stream.URLKind,
+					ID:             line.ID,
+					ProviderID:     pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
+					Label:          pluginFirstNonEmpty(stream.Label, lbl),
+					URL:            stream.StreamURL,
+					URLKind:        stream.URLKind,
+					PreviewSprites: stream.EffectivePreviewSprites(),
 				}
 				if len(stream.Headers) > 0 {
 					headers = stream.Headers
@@ -2119,6 +2132,10 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 			}
 			if targetLine.MediaSourceID != "" {
 				pl.stream.MediaSourceID = targetLine.MediaSourceID
+			}
+			if ps := targetLine.EffectivePreviewSprites(); ps != nil {
+				pl.stream.PreviewSprites = ps
+				a.pluginInitSeekPreview(p, pl, pl.stream)
 			}
 			pl.errMsg = ""
 			pl.finished = false
@@ -3659,7 +3676,8 @@ func (a *app) pluginProgress(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 	if hot && dur > 0 && w > 0 {
 		bar.Children(func() {
 			hoverAt := time.Duration(float64(dur) * float64(pointer))
-			seekTip(c, nil, nil, w, pointer, hoverAt, biliClock(hoverAt)) // plugins give no preview frames
+			im, fr := a.pluginSeekPreviewFor(p, pl, hoverAt, dur)
+			seekTip(c, im, fr, w, pointer, hoverAt, biliClock(hoverAt))
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -419,7 +420,7 @@ return await new Promise((resolve, reject) => {
   const to = setTimeout(() => finish({ http: 200, text: "", verify: true }), 10000);
   fetch(url, { credentials: "include" }).then(async (r) => {
     const text = await r.text();
-    finish({ http: r.status, text });
+    finish({ http: r.status, text, verifyHeader: r.headers.get("x-vc-bdturing-parameters") || "" });
   }).catch((e) => {
     if (!done) {
       done = true;
@@ -433,16 +434,17 @@ return await new Promise((resolve, reject) => {
 		return nil, err
 	}
 	var r struct {
-		HTTP   int
-		Text   string
-		Verify bool
+		HTTP         int
+		Text         string
+		Verify       bool
+		VerifyHeader string `json:"verifyHeader"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, err
 	}
 	switch {
-	case r.Verify:
-		return nil, ErrVerify // hidden page mounted or stalled on verification captcha
+	case r.Verify || strings.TrimSpace(r.VerifyHeader) != "":
+		return nil, ErrVerify // hidden page mounted, stalled on, or received verification challenge
 	case r.HTTP == 403 && path == videoDetailPath:
 		return nil, &VideoForbiddenError{SignedIn: hasLoggedInOrTicketGuardCookie(c.cookies().cookie)}
 	case r.HTTP != 200:

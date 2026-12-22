@@ -259,6 +259,7 @@ func (a *app) pluginWaterfallLoadWith(p *pluginApp, ch plugin.ChannelSpec, more,
 }
 
 func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
+	a.pluginStopHoverPreview(p)
 	root := onOff(pluginIsTimeline(p), pluginRootTimeline, pluginRootWaterfall)
 	if len(p.stack) == 0 && (p.root == root || pluginIsSocialFeed(p)) {
 		if cur, ok := p.waterfallChannel(); ok && cur.ID == id {
@@ -277,6 +278,7 @@ func (a *app) pluginWaterfallSelect(p *pluginApp, id string) {
 }
 
 func (a *app) pluginWaterfallRefresh(p *pluginApp, ch plugin.ChannelSpec) {
+	a.pluginStopHoverPreview(p)
 	p.wf.scrollOwner = ""
 	pluginResetScrollAndSticky(&p.wf.scroll, &p.wf.sticky)
 	if pluginIsTimeline(p) && ch.ID == "me" && p.tl.selfProf != nil {
@@ -729,6 +731,7 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 					ui.Icon(c, iconPlay).Size(11, 11).TextColor(white)
 				})
 			}
+			a.pluginCardHoverPreview(c, p, cover, card)
 		})
 		a.pluginNoteText(c, p, key+":title", title, noteText{size: 14, weight: 500}).LineHeight(1.4).MaxLines(2).Padding(0, 4).
 			TextColor(onOff(hovered, pal.accent, pal.strong))

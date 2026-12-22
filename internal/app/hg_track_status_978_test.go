@@ -51,8 +51,9 @@ func TestHGSeasonsFoldTogether978(t *testing.T) {
 	}
 }
 
-// #978: a drama files under 未看完 or 已看完 whole, its seasons together:
-// split before folding, one season showed under each.
+// #978, #1107, #1315: a drama stays folded under 全部, lists only its
+// unfinished seasons under 未看完, and keeps its finished seasons under 已看完
+// so len(未看完)+len(已看完) == len(全部) and finished seasons are never lost.
 func TestHGTrackSplitKeepsSeasonsTogether978(t *testing.T) {
 	s1 := trackEntry("1", "双季剧第1季", "")
 	s1.EpisodeIndex, s1.EpisodeCount, s1.Finished = 2, 2, true
@@ -62,11 +63,14 @@ func TestHGTrackSplitKeepsSeasonsTogether978(t *testing.T) {
 	done.EpisodeIndex, done.EpisodeCount, done.Finished = 2, 2, true
 	split, groups := hgSplitTrack([]hgTrackEntry{s2, done, s1})
 	counts := [3]int{len(split[0]), len(split[1]), len(split[2])}
-	if counts != [3]int{3, 1, 1} { // 未看完 counts the season left, not the one watched (#1107)
+	if counts != [3]int{3, 1, 2} { // 未看完 counts s2, 已看完 counts done + s1 (#1107, #1315)
 		t.Fatalf("entries under 全部 / 未看完 / 已看完: %v", counts)
 	}
-	if len(groups[1]) != 1 || len(groups[1][0].All) != 2 || len(groups[1][0].Members) != 1 || len(groups[2]) != 1 || groups[2][0].Primary.Item.Title != "看完了" {
-		t.Fatalf("未看完 %d groups, 已看完 %d groups", len(groups[1]), len(groups[2]))
+	if len(groups[1]) != 1 || len(groups[1][0].All) != 2 || len(groups[1][0].Members) != 1 {
+		t.Fatalf("未看完 %+v", groups[1])
+	}
+	if len(groups[2]) != 2 || len(groups[2][0].All) != 2 || len(groups[2][0].Members) != 1 || groups[2][0].Primary.Item.SeriesID != "1" || groups[2][1].Primary.Item.Title != "看完了" {
+		t.Fatalf("已看完 %+v", groups[2])
 	}
 	if len(groups[0]) != 2 {
 		t.Fatalf("全部: %d groups", len(groups[0]))

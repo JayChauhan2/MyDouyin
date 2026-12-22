@@ -122,6 +122,18 @@ final class NativeReverseBridge: NSObject {
         }
     }
 
+    /// Drops the cached Douyin page so the next bridge eval loads a fresh page, discarding any
+    /// captcha modal left behind by a previously held-back read (#761, #1325).
+    func reloadDouyinPage() {
+        guard let current = pageKey else { return }
+        let rawURL = current.hasPrefix("blank:") ? String(current.dropFirst("blank:".count)) : current
+        if WebLoginSite.matching(rawURL) == .douyin {
+            pageKey = nil
+            pageLoaded = false
+            pageError = nil
+        }
+    }
+
     func stop() {
         wakeup.reconnectNow()
         bridgeTask?.cancel()
@@ -299,11 +311,6 @@ final class NativeReverseBridge: NSObject {
         return view
     }
 
-    /// Loads Douyin's page afresh for the next eval: the hidden one may still hold the captcha of a read it was refused.
-    func reloadDouyinPage() {
-        if let pageKey, WebLoginSite.matching(pageKey) == .douyin { self.pageKey = nil }
-    }
-
     private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
@@ -362,6 +369,9 @@ final class NativeReverseBridge: NSObject {
     }
 
     private func failPageWaiters(_ error: any Error) {
+        if !pageLoaded {
+            pageKey = nil
+        }
         let waiters = pageWaiters
         pageWaiters = [:]
         for continuation in waiters.values {

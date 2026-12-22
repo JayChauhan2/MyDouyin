@@ -336,6 +336,20 @@ type fakeDYAPI struct {
 
 	published []dy.PublishCommentReq
 
+	shareFriends    []dy.Sharee
+	shareFriendsErr error
+	shareToErr      error
+	shareToCalls    []struct {
+		v   dy.Video
+		to  dy.Sharee
+		dry bool
+	}
+	sendDMErr   error
+	sendDMCalls []struct {
+		chat dy.Chat
+		text string
+	}
+
 	profileCalls  int
 	liveRoomCalls int
 	followCalls   []struct {
@@ -480,6 +494,33 @@ func (f *fakeDYAPI) SetFollowed(uid, secUID string, on bool) (int, error) {
 func (f *fakeDYAPI) Chats() ([]dy.Chat, error) {
 	f.chatsCalls++
 	return f.chats, nil
+}
+
+func (f *fakeDYAPI) ShareFriends() ([]dy.Sharee, error) {
+	if f.shareFriendsErr != nil {
+		return nil, f.shareFriendsErr
+	}
+	return f.shareFriends, nil
+}
+
+func (f *fakeDYAPI) ShareTo(v dy.Video, to dy.Sharee, dry bool) error {
+	f.shareToCalls = append(f.shareToCalls, struct {
+		v   dy.Video
+		to  dy.Sharee
+		dry bool
+	}{v: v, to: to, dry: dry})
+	return f.shareToErr
+}
+
+func (f *fakeDYAPI) SendDirectMessage(ch dy.Chat, text string) (dy.Message, error) {
+	f.sendDMCalls = append(f.sendDMCalls, struct {
+		chat dy.Chat
+		text string
+	}{chat: ch, text: text})
+	if f.sendDMErr != nil {
+		return dy.Message{}, f.sendDMErr
+	}
+	return dy.Message{Mine: true, Text: text}, nil
 }
 
 func (f *fakeDYAPI) PublishComment(req dy.PublishCommentReq) (dy.Comment, error) {
@@ -909,6 +950,15 @@ func (f *tracingDYAPI) PublishComment(dy.PublishCommentReq) (dy.Comment, error) 
 	return dy.Comment{}, errors.New("unused")
 }
 func (f *tracingDYAPI) Chats() ([]dy.Chat, error) { return nil, errors.New("unused") }
+func (f *tracingDYAPI) ShareFriends() ([]dy.Sharee, error) {
+	return nil, errors.New("unused")
+}
+func (f *tracingDYAPI) ShareTo(dy.Video, dy.Sharee, bool) error {
+	return errors.New("unused")
+}
+func (f *tracingDYAPI) SendDirectMessage(dy.Chat, string) (dy.Message, error) {
+	return dy.Message{}, errors.New("unused")
+}
 
 // #459: SearchMulti serializes video -> users -> live instead of fanning out
 // simultaneous signed requests, puts throttled aux endpoints on cooldown when

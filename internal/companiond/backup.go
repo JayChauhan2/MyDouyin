@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"douyin/internal/companion"
 	"douyin/internal/fq"
 	livepkg "douyin/internal/live"
 	"douyin/internal/plugin"
@@ -46,6 +47,9 @@ type BackupArchive struct {
 	PluginsIndex    []string                   `json:"pluginsIndex,omitempty"`
 	PluginHistories map[string]json.RawMessage `json:"pluginHistories,omitempty"`
 	PluginSessions  map[string]json.RawMessage `json:"pluginSessions,omitempty"`
+	PluginSecrets   map[string]json.RawMessage `json:"pluginSecrets,omitempty"`
+	PluginOrigins   map[string]json.RawMessage `json:"pluginOrigins,omitempty"`
+	PluginKV        map[string]json.RawMessage `json:"pluginKV,omitempty"`
 }
 
 type settingsBackupEnvelope struct {
@@ -205,6 +209,26 @@ func (s *Server) buildBackupArchive(now time.Time) (BackupArchive, error) {
 	if err != nil {
 		return BackupArchive{}, err
 	}
+	secrets, origins, kvs, err := s.pluginExtraStatePayloads()
+	if err != nil {
+		return BackupArchive{}, err
+	}
+	for id := range secrets {
+		if !slices.Contains(idx, id) {
+			idx = append(idx, id)
+		}
+	}
+	for id := range origins {
+		if !slices.Contains(idx, id) {
+			idx = append(idx, id)
+		}
+	}
+	for id := range kvs {
+		if !slices.Contains(idx, id) {
+			idx = append(idx, id)
+		}
+	}
+	slices.Sort(idx)
 	if len(idx) > 0 {
 		ar.PluginsIndex = idx
 	}
@@ -218,6 +242,24 @@ func (s *Server) buildBackupArchive(now time.Time) (BackupArchive, error) {
 		ar.PluginSessions = make(map[string]json.RawMessage, len(sess))
 		for id, b := range sess {
 			ar.PluginSessions[id] = json.RawMessage(b)
+		}
+	}
+	if len(secrets) > 0 {
+		ar.PluginSecrets = make(map[string]json.RawMessage, len(secrets))
+		for id, b := range secrets {
+			ar.PluginSecrets[id] = json.RawMessage(b)
+		}
+	}
+	if len(origins) > 0 {
+		ar.PluginOrigins = make(map[string]json.RawMessage, len(origins))
+		for id, b := range origins {
+			ar.PluginOrigins[id] = json.RawMessage(b)
+		}
+	}
+	if len(kvs) > 0 {
+		ar.PluginKV = make(map[string]json.RawMessage, len(kvs))
+		for id, b := range kvs {
+			ar.PluginKV[id] = json.RawMessage(b)
 		}
 	}
 	return ar, nil
@@ -284,6 +326,36 @@ func (s *Server) applyBackupArchive(ar BackupArchive) ([]string, error) {
 			return nil, err
 		}
 		restored = append(restored, "pluginSession:"+id)
+	}
+
+	for id, payload := range ar.PluginSecrets {
+		if len(bytes.TrimSpace(payload)) == 0 {
+			continue
+		}
+		if err := s.restorePluginStateFileBackup(id, "-secrets.json", payload, true); err != nil {
+			return nil, err
+		}
+		restored = append(restored, "pluginSecrets:"+id)
+	}
+
+	for id, payload := range ar.PluginOrigins {
+		if len(bytes.TrimSpace(payload)) == 0 {
+			continue
+		}
+		if err := s.restorePluginStateFileBackup(id, "-origins.json", payload, false); err != nil {
+			return nil, err
+		}
+		restored = append(restored, "pluginOrigins:"+id)
+	}
+
+	for id, payload := range ar.PluginKV {
+		if len(bytes.TrimSpace(payload)) == 0 {
+			continue
+		}
+		if err := s.restorePluginStateFileBackup(id, "-kv.json", payload, false); err != nil {
+			return nil, err
+		}
+		restored = append(restored, "pluginKV:"+id)
 	}
 
 	slices.Sort(restored)
@@ -646,8 +718,51 @@ func (s *Server) knownPluginIDs() []string {
 			}
 		}
 	}
+	for _, item := range plugin.SeedMarketItems() {
+		if id := sanitizeBackupPluginID(item.ID); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
 	slices.Sort(ids)
 	return ids
+}
+
+func (s *Server) pluginExtraStatePayloads() (secrets, origins, kvs map[string][]byte, err error) {
+	secrets = map[string][]byte{}
+	origins = map[string][]byte{}
+	kvs = map[string][]byte{}
+	readValidJSON := func(path string) ([]byte, error) {
+		if !localFileExists(path) {
+			return nil, nil
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return nil, rerr
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || string(trimmed) == "{}" || string(trimmed) == "[]" || string(trimmed) == "null" || !json.Valid(trimmed) {
+			return nil, nil
+		}
+		return trimmed, nil
+	}
+	for _, id := range s.knownPluginIDs() {
+		if b, rerr := readValidJSON(filepath.Join(s.douyinDir(), id+"-secrets.json")); rerr != nil {
+			return nil, nil, nil, rerr
+		} else if companion.HasPluginSecrets(b) {
+			secrets[id] = b
+		}
+		if b, rerr := readValidJSON(filepath.Join(s.douyinDir(), id+"-origins.json")); rerr != nil {
+			return nil, nil, nil, rerr
+		} else if len(b) > 0 {
+			origins[id] = b
+		}
+		if b, rerr := readValidJSON(filepath.Join(s.douyinDir(), id+"-kv.json")); rerr != nil {
+			return nil, nil, nil, rerr
+		} else if len(b) > 0 {
+			kvs[id] = b
+		}
+	}
+	return secrets, origins, kvs, nil
 }
 
 func (s *Server) pluginBackupPayloads() (indexIDs []string, histories map[string][]byte, sessions map[string][]byte, err error) {
@@ -724,5 +839,30 @@ func (s *Server) restorePluginSessionBackup(id string, payload []byte) error {
 	if !json.Valid(trimmed) {
 		return errBadInput(fmt.Sprintf("插件 %s 会话备份不是合法 JSON", id))
 	}
-	return writeAtomic0600(s.pluginSessionPath(id), trimmed)
+	dest := s.pluginSessionPath(id)
+	if !companion.InspectPluginSession(id, trimmed).LoggedIn {
+		if existing, err := os.ReadFile(dest); err == nil && companion.InspectPluginSession(id, existing).LoggedIn {
+			return nil
+		}
+	}
+	return writeAtomic0600(dest, trimmed)
+}
+
+func (s *Server) restorePluginStateFileBackup(id, suffix string, payload []byte, requireSecrets bool) error {
+	id = sanitizeBackupPluginID(id)
+	trimmed := bytes.TrimSpace(payload)
+	if id == "" || len(trimmed) == 0 || string(trimmed) == "{}" || string(trimmed) == "[]" || string(trimmed) == "null" {
+		return nil
+	}
+	if !json.Valid(trimmed) {
+		return errBadInput(fmt.Sprintf("插件 %s 状态备份不是合法 JSON", id))
+	}
+	dest := filepath.Join(s.douyinDir(), id+suffix)
+	if requireSecrets && !companion.HasPluginSecrets(trimmed) {
+		if existing, err := os.ReadFile(dest); err == nil && companion.HasPluginSecrets(existing) {
+			return nil
+		}
+		return nil
+	}
+	return writeAtomic0600(dest, trimmed)
 }

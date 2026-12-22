@@ -693,7 +693,12 @@ internal fun PhoneDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 DetailSectionHeader("${if (book) "目录" else "选集"} · 共 ${episodes.size} $unit")
-                                PhoneChip(label = if (episodesReversed) "倒序" else "正序", selected = episodesReversed, onClick = onToggleEpisodeOrder)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (source == Mode.FANQIE) {
+                                        PhoneChip(label = "刷新", selected = false, onClick = { vm.refreshDetail() })
+                                    }
+                                    PhoneChip(label = if (episodesReversed) "倒序" else "正序", selected = episodesReversed, onClick = onToggleEpisodeOrder)
+                                }
                             }
                             if (groups.size > 1) {
                                 val groupRowState = rememberLazyListState()

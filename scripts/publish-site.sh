@@ -50,6 +50,15 @@ PY
   fi
 fi
 
+# Serve the install scripts of the latest release from the site. Releases up to
+# v0.3.32 have the suspended dl.imclawd.tech baked in.
+mkdir -p "$stage/mydouyin"
+for f in install.ps1 install.sh install-companion.sh; do
+  curl -fsSL --connect-timeout 10 --max-time 60 "https://github.com/margbug01/MyDouyin/releases/latest/download/$f" |
+    sed "s#https://dl\.imclawd\.tech/mydouyin#$site_url/mydouyin#g" > "$stage/mydouyin/$f"
+  [[ -s "$stage/mydouyin/$f" ]] || die "could not fetch $f from the latest release"
+done
+
 printf 'Deploying site %s (v%s, was v%s) to Pages project %s\n' "$site_url" "$version" "$old" "$project"
 wrangler pages deploy "$stage" --project-name "$project" --branch main --commit-dirty=true
 

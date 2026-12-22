@@ -33,6 +33,8 @@ func stub(title string, n int) *page {
 	return p
 }
 
+func init() { diskWritesWait = true }
+
 // withRoots gives a the roots, its first page standing for 推荐, 精选 a grid
 // of n videos, and 引力场, the 默认首页 unless the settings pick another.
 func withRoots(a *app) *app {

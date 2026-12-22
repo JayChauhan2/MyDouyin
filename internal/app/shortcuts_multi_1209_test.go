@@ -63,6 +63,7 @@ func TestBrowserTabKeysDefaultsAndRebind1209(t *testing.T) {
 func TestShortcutBackupKeysUI1209(t *testing.T) {
 	a := newBrowserChromeTestApp()
 	a.settingsFile = filepath.Join(t.TempDir(), "settings.json")
+	t.Cleanup(a.settingsSave.cancel)
 	a.setBrowserMode(true)
 	first := a.browser.tabs[0]
 	a.openModeBrowserTab(modeBili, true)

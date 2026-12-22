@@ -1,5 +1,13 @@
 # PROGRESS
 
+## PR 自动检查恢复可用（2026-12-22）
+
+- **播放进度可能倒退**：每次上报各开一个协程，旧进度可能后写入。现在同一模式的上报按顺序执行（`internal/core/server.go` `reportInOrder`，入口是 `POST /api/v1/play/progress`）。
+- **宽字体下的布局**：Linux 英文界面里，红果刷剧的「追剧」被挤出画面，现在放不下就分两行（`hgStageTopOverlay`）；直播顶栏和侧栏的「弹出副窗」会收缩并省略。抖音「画面」菜单开着时不再弹缩放提示，提示条会盖住菜单、吃掉点击（`setVideoZoom`）。
+- **测试内存从 20.9 GB（4 核 Linux）降到 4.6 GB（macOS）**：四张按 `*app` 存的全局表改成了 `app` 的字段，`TestUnusedAppIsFreed` 防止再出现。属于某个 `app` 的状态不要放进包级 map。
+- 测试里后台写盘会写完再返回（`diskWritesWait`），不再和删除临时目录撞上。安卓的 Robolectric 依赖有缓存。
+- 已知局限：安卓单测偶尔会卡满 60 秒，原因未查明。2026-12-22 本机全量跑，`PluginMarketTest` 的两个电视用例卡过一次，之后连续 9 遍没有再现；CI 上 `touchSearchRetainsCursorAndCardsAcrossVerification[28]` 也在 20 秒上限时超时过一次，不确定是不是同一个原因。`awaitMain` 超时时会报出当时屏幕上的文字，下次先看它：没有弹窗就是点击没点中，停在「正在加载」就是请求没有回音。
+
 ## MyXHS 评论滚到底自动加载下一页（2026-12-17）
 
 - 笔记页的评论不用再点「展开更多评论」：滚到底部附近会自动加载下一页，和网页一样。用的是瀑布流同一套 `autoPager`（底部进入视口 300ms 后请求，空页连续几次就停）。按钮还保留，加载失败或停下来时可以手动点（`pluginNoteComments`，`pluginComments.auto`）。楼中楼的「展开 N 条回复」还是手动点，网页也是这样。测试 `TestWaterfallNoteCommentsLoadAsTheyScroll`：三页评论只靠滚动就全部加载完；去掉这个改动就失败。

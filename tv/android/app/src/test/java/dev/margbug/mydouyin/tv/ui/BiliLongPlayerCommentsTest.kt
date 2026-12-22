@@ -21,7 +21,6 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -336,6 +335,8 @@ class BiliLongPlayerCommentsTest {
         composeRule.onNodeWithText("复制全部评论").assertDoesNotExist()
         composeRule.onNodeWithText("复制").assertDoesNotExist()
         composeRule.onNodeWithText("热评内容-ep101-1").assertExists()
+        composeRule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("热评内容-ep101-1")))
+            .performScrollToNode(hasText("第二页评论-ep101")) // the 上下键 row above leaves room for two
         composeRule.onNodeWithText("第二页评论-ep101").assertExists()
 
         // Close drawer and switch episode to ep102 -> onSessionResolved must reset comments state to null.

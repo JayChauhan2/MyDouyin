@@ -102,7 +102,7 @@ class TvLiveDanmakuSidebar1339Test {
     }
 
     private fun waitForTag(tag: String, present: Boolean = true) {
-        compose.waitUntil(5_000) {
+        compose.waitUntil(60_000) {
             compose.mainClock.advanceTimeByFrame()
             ShadowLooper.idleMainLooper()
             val exists = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()

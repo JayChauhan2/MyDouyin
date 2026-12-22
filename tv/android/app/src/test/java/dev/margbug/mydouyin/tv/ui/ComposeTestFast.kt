@@ -2,6 +2,9 @@ package dev.margbug.mydouyin.tv.ui
 
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import org.robolectric.shadows.ShadowLooper
@@ -38,9 +41,15 @@ internal fun <A : ComponentActivity> AndroidComposeTestRule<ActivityScenarioRule
     ready: () -> Boolean,
 ) {
     if (hasContentRoot()) {
-        waitUntil(timeoutMs) {
-            ShadowLooper.idleMainLooper()
-            ready()
+        try {
+            waitUntil(timeoutMs) {
+                ShadowLooper.idleMainLooper()
+                ready()
+            }
+        } catch (e: ComposeTimeoutException) {
+            val shown = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+                .flatMap { it.config[SemanticsProperties.Text] }.joinToString(" | ")
+            throw AssertionError("${e.message}; on screen: $shown", e)
         }
         waitForIdle()
         return

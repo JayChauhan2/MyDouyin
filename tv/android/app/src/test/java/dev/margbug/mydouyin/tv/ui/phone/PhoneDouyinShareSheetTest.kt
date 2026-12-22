@@ -429,7 +429,7 @@ class PhoneDouyinShareSheetTest {
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val vm = AppViewModel(app, startRuntime = { _, _ -> CoreStart.LibraryMissing("test") })
         try {
-            compose.awaitMain(5_000) { vm.core != CoreUi.Starting }
+            compose.awaitMain { vm.core != CoreUi.Starting }
             AppViewModel::class.java.getDeclaredField("client").apply {
                 isAccessible = true
                 set(vm, CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString())))

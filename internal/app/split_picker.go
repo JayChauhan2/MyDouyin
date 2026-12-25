@@ -436,7 +436,7 @@ func (a *app) sideTVDock(c *ui.Context, stageH float32, away bool) {
 		dock = ui.Column(c.Key("split-tv-dock"))
 	}
 	dock.Absolute().Left(dockLeft).Top(top).
-		Padding(9, 8).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
+		Padding(9, onOff(look.stacked, dockStackedPadX, 8)).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Material(glassLook()).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
 
 	openW := onOff(uiEnglish.Load(), dockExpandedW+36, dockExpandedW)

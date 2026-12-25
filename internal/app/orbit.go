@@ -389,6 +389,9 @@ const (
 	dockExpandedW  = float32(124)
 	dockRowH       = float32(42) // a dock entry, its name beside the icon
 	dockStackedH   = float32(52) // a dock entry with its name under the icon (#151)
+	// dockStackedPadX is the dock's side padding with names under the icons,
+	// as 其他模式's: four characters at size 11 (本地收藏) are 44 wide (#1541).
+	dockStackedPadX = float32(4)
 	// contentLeft is where a page's content starts, right of the dock at rest;
 	// the dock, opened, goes over it.
 	contentLeft = dockLeft + dockCollapsedW + 14
@@ -1304,7 +1307,7 @@ func (a *app) dockFrame(c *ui.Context, key string, winH float32, rows, divs int)
 		dock = ui.Column(c.Key(key))
 	}
 	dock.Absolute().Left(dockLeft).Top(top).
-		Padding(9, 8).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
+		Padding(9, onOff(look.stacked, dockStackedPadX, 8)).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Material(glassLook()).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
 	if a.dockFrameRect.atEdge {
 		// Away, it waits past the window's left edge: the pointer at that edge
@@ -1496,7 +1499,7 @@ func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, act
 	b.Children(func() {
 		ui.Icon(c, icon).Size(22, 22).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
 		if dot != "" {
-			ui.Box(c.Key(key+"-dot")).Absolute().Top(onOff(look.stacked, float32(6), 8)).Left(27).Size(8, 8).Radius(4).
+			ui.Box(c.Key(key+"-dot")).Absolute().Top(onOff(look.stacked, float32(6), 8)).Left(onOff(look.stacked, float32(31), 27)).Size(8, 8).Radius(4).
 				Background(pal.accent).Label(tl(dot))
 		}
 		switch {

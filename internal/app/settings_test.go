@@ -661,8 +661,10 @@ func TestDockLabelsSetting(t *testing.T) {
 	if n := names(); n != 2 {
 		t.Fatalf("侧栏显示文字 on: 精选 should show as text under its icon: %d in %q", n, tt.Texts())
 	}
-	if on, _ := tt.Find("精选"); on.W > rest.W+0.5 {
-		t.Fatalf("侧栏显示文字 widened the dock: %v, at rest %v", on.W, rest.W)
+	// The dock ends as far past an entry as the entry starts past the dock.
+	dockRight := func(entry ui.Rect) float32 { return entry.X + entry.W + entry.X - dockLeft }
+	if on, _ := tt.Find("精选"); dockRight(on) > dockRight(rest)+0.5 {
+		t.Fatalf("侧栏显示文字 widened the dock: it ends at %v, at rest %v", dockRight(on), dockRight(rest))
 	}
 
 	flushTestSettings(t, a)

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"douyin/internal/dy"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func fullDouyinDockApp(t *testing.T, signedIn bool) *app {
@@ -324,5 +326,30 @@ func TestDouyinDockEnglishLabels(t *testing.T) {
 	ttDY.Frame()
 	if !ttDY.HasText("My likes") || !ttDY.HasText("My favorites") {
 		t.Fatalf("expanded English dock missing translated labels: %q", ttDY.Texts())
+	}
+}
+
+// #1541: 侧栏显示文字 shows four-character names (本地收藏, 下载列表, 我的喜欢)
+// in full under their icons, not cut to an ellipsis, the dock no wider.
+func TestDouyinDockLabelsFit(t *testing.T) {
+	a := fullDouyinDockApp(t, true)
+	a.dockLabels = true
+	var cut bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		unlock := lockTestView(a)
+		defer unlock()
+		dock := ui.Box(c.Key("dock-labels"))
+		dock.Children(func() { a.dock(c, 900) })
+		cut = dock.Truncated()
+	}, 1100, 900)
+	tt.Frame()
+	tt.Frame()
+	for _, name := range []string{"本地收藏", "下载列表", "我的喜欢", "我的收藏"} {
+		if !tt.HasText(name) {
+			t.Fatalf("dock missing %s: %q", name, tt.Texts())
+		}
+	}
+	if cut {
+		t.Fatalf("侧栏显示文字 cut a name short: %q", tt.Texts())
 	}
 }
